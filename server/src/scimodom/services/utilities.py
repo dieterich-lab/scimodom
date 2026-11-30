@@ -14,7 +14,6 @@ from scimodom.database.models import (
     RNAType,
     Taxonomy,
     Taxa,
-    Selection,
 )
 from scimodom.services.annotation import BIOTYPES
 
@@ -30,6 +29,7 @@ class UtilitiesService:
     """Provide a collection of general queries.
 
     - catalogs
+    - DB lookups
     - release
     """
 
@@ -90,6 +90,19 @@ class UtilitiesService:
             {"id": mod.id, "modomics_short_name": mod.short_name} for mod in modomics
         ]
 
+    def get_modomics_id_by_short_name(self, name: str) -> str:
+        """Get MODOMICS ID by short name.
+
+        :param name: MODOMICS short name
+        :raises NoResultFound:
+        :return: MODOMICS ID
+        """
+        return (
+            get_session()
+            .execute(select(Modomics.id).filter_by(short_name=name))
+            .scalar_one()
+        )
+
     def get_methods(self) -> list[dict[str, Any]]:
         """Get all detection methods.
 
@@ -101,56 +114,54 @@ class UtilitiesService:
             for method in methods
         ]
 
-    def get_selections(self) -> list[dict[str, Any]]:
-        """Get all selections.
+    def get_method_id_by_name(self, name: str) -> str:
+        """Get detection method ID by method name.
 
-        Selections are defined by an association:
-        Modification, Organism, DetectionTechnology.
-
-        :return: Selected columns from various ORM models
-        describing each selection in detail.
+        :param name: Method name (meth)
+        :raises NoResultFound:
+        :return: DetectionMethod ID
         """
-        query = (
-            select(
-                Modification.id.label("modification_id"),
-                Modification.rna.label("rna_type"),
-                RNAType.name.label("rna_type_name"),
-                Modomics.short_name.label("modomics_short_name"),
-                DetectionTechnology.id.label("technology_id"),
-                DetectionMethod.cls,
-                DetectionMethod.meth,
-                DetectionTechnology.tech,
-                Organism.id.label("organism_id"),
-                Taxonomy.domain,
-                Taxonomy.kingdom,
-                Taxa.id.label("taxa_id"),
-                Taxa.name.label("taxa_name"),
-                Taxa.short_name.label("taxa_short_name"),
-                Organism.cto,
-                Selection.id.label("selection_id"),
-            )
-            .join_from(
-                Selection,
-                Modification,
-                Selection.inst_modification,
-            )
-            .join_from(
-                Selection,
-                DetectionTechnology,
-                Selection.inst_technology,
-            )
-            .join_from(Selection, Organism, Selection.inst_organism)
-            .join_from(Modification, Modomics, Modification.inst_modomics)
-            .join_from(Modification, RNAType, Modification.inst_rna)
-            .join_from(
-                DetectionTechnology,
-                DetectionMethod,
-                DetectionTechnology.inst_method,
-            )
-            .join_from(Organism, Taxa, Organism.inst_taxa)
-            .join_from(Taxa, Taxonomy, Taxa.inst_taxonomy)
+        return (
+            get_session()
+            .execute(select(DetectionMethod.id).filter_by(meth=name))
+            .scalar_one()
         )
-        return [row._asdict() for row in self._session.execute(query)]
+
+    def get_modification_id(self, rna: str, modomics_id: str) -> int:
+        """Get Modification ID by RNA type and MODOMICS ID.
+
+        :param rna: RNA type
+        :param modomics_id: MODOMICS ID
+        :raises NoResultFound:
+        :return: Modification ID
+        """
+        return self._session.execute(
+            select(Modification.id).filter_by(rna=rna, modomics_id=modomics_id)
+        ).scalar_one()
+
+    def get_organism_id(self, taxa_id: int, cto: str) -> int:
+        """Get Organism ID by taxonomy ID and cell/tissue/organ.
+
+        :param taxa_id: Taxonomy ID
+        :param cto: Cell/tissue/organ
+        :raises NoResultFound:
+        :return: Organism ID
+        """
+        return self._session.execute(
+            select(Organism.id).filter_by(taxa_id=taxa_id, cto=cto)
+        ).scalar_one()
+
+    def get_technology_id(self, method_id: str, tech: str) -> int:
+        """Get DetectionTechnology ID by method ID and technology name.
+
+        :param method_id: DetectionMethod ID
+        :param tech: Technology name
+        :raises NoResultFound:
+        :return: DetectionTechnology ID
+        """
+        return self._session.execute(
+            select(DetectionTechnology.id).filter_by(method_id=method_id, tech=tech)
+        ).scalar_one()
 
     def get_release_info(self) -> dict[str, Any]:
         """Get build, API and data-release information.

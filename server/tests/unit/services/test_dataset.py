@@ -2,8 +2,10 @@ from datetime import datetime
 from io import StringIO
 from typing import Any, Generator
 
+from pathlib import Path
+
 import pytest
-from sqlalchemy import select, func
+from sqlalchemy import delete, select, func
 from sqlalchemy.sql.operators import and_
 
 from scimodom.database.models import (
@@ -11,9 +13,11 @@ from scimodom.database.models import (
     Dataset,
     DatasetModificationAssociation,
     Data,
+    Selection,
     User,
 )
 from scimodom.services.dataset import DatasetService
+from scimodom.services.selection import SelectionService
 from scimodom.services.validator import _DatasetImportContext, DatasetUpdateError
 from scimodom.utils.importer.bed_importer import EufImporter
 from scimodom.utils.dtos.bedtools import EufRecord
@@ -26,14 +30,28 @@ class MockFileService:
         self._session = session
         self.deleted_bam_files: list[str] = []
         self.deleted_gene_cache: list[int] = []
+        self.removed_files: list[Path] = []
+        self.bam_records_at_remove: int | None = None
 
     def delete_gene_cache(self, selection_id: int) -> None:
         self.deleted_gene_cache.append(selection_id)
 
-    def remove_bam_file(self, bam_file):
-        self.deleted_bam_files.append(bam_file.original_file_name)
-        self._session.delete(bam_file)
-        self._session.commit()
+    def delete_bam_file_records(self, dataset: Dataset) -> list[Path]:
+        paths = []
+        for bam_file in self._session.scalars(
+            select(BamFile).where(BamFile.dataset_id == dataset.id)
+        ).all():
+            self.deleted_bam_files.append(bam_file.original_file_name)
+            paths.append(Path("/data/bam", bam_file.storage_file_name))
+            self._session.delete(bam_file)
+        return paths
+
+    def remove_files(self, paths) -> None:
+        # state of the bam_file table when the files are removed
+        self.bam_records_at_remove = self._session.scalar(
+            select(func.count()).select_from(BamFile)
+        )
+        self.removed_files = list(paths)
 
     def get_bam_file(self, dataset: Dataset, name: str) -> BamFile:
         return self._session.scalars(
@@ -44,7 +62,7 @@ class MockFileService:
             )
         ).one()
 
-    def get_bam_file_list(self, dataset: Dataset) -> list[dict[str, Any]]:
+    def get_bam_info_list(self, dataset: Dataset) -> list[dict[str, Any]]:
         items = self._session.scalars(
             select(BamFile).where(BamFile.dataset_id == dataset.id)
         ).all()
@@ -57,9 +75,14 @@ class MockFileService:
         }
 
 
+class MockGeneService:
+    pass
+
+
 class MockAnnotationService:
     def __init__(self):
         self._annotated = False
+        self._selection_ids = None
 
     def annotate_data(
         self,
@@ -69,6 +92,7 @@ class MockAnnotationService:
         selection_ids: list[int],
     ):
         self._annotated = True
+        self._selection_ids = selection_ids
 
 
 class MockValidatorService:
@@ -86,7 +110,6 @@ class MockValidatorService:
     def create_import_context(self, importer: EufImporter, **kwargs) -> None:
         kwargs = {**kwargs, "taxa_id": 9606}
         self._context = _DatasetImportContext(**kwargs)
-        self._context.selection_ids = [1]
         self._context.modification_names = {"m6A": {"short_name": "m6A", "id": 1}}
 
         read_header = {}
@@ -108,6 +131,7 @@ def _get_dataset_service(session):
         annotation_service=MockAnnotationService(),
         file_service=MockFileService(session),
         validator_service=MockValidatorService(),
+        selection_service=SelectionService(session, gene_service=MockGeneService()),
     )
 
 
@@ -145,6 +169,12 @@ def test_dataset_get_by_id(Session, dataset):  # noqa
 def test_get_dataset_count(Session, dataset):
     service = _get_dataset_service(Session())
     assert service.get_dataset_count() == 4
+
+
+def test_get_dataset_count_for_taxa(Session, dataset):
+    service = _get_dataset_service(Session())
+    assert service.get_dataset_count(taxa_id=9606) == 4
+    assert service.get_dataset_count(taxa_id=10090) == 0
 
 
 def test_get_dataset_count_for_user(Session, project, dataset):
@@ -244,6 +274,69 @@ def test_import_dataset(
     assert service._annotation_service._annotated is True
 
 
+def _import(service, project_id, **kwargs):
+    return service.import_dataset(
+        StringIO(GOOD_EUF_FILE),
+        source="test",
+        project_id=project_id,
+        title="title",
+        assembly_id=1,
+        modification_ids=[1],
+        technology_id=1,
+        organism_id=1,
+        annotation_source=AnnotationSource.ENSEMBL,
+        **kwargs,
+    )
+
+
+def test_import_dataset_uses_existing_selection(Session, selection, project):  # noqa
+    project_id = project[0].id
+    service = _get_dataset_service(Session())
+    with Session() as session:
+        expected = session.execute(
+            select(Selection.id).filter_by(
+                modification_id=1, organism_id=1, technology_id=1
+            )
+        ).scalar_one()
+    _import(service, project_id)
+    with Session() as session:
+        assert session.scalar(select(func.count()).select_from(Selection)) == 5
+    assert service._annotation_service._selection_ids == [expected]
+
+
+def test_import_dataset_creates_selection(Session, selection, project):  # noqa
+    project_id = project[0].id
+    # the selection does not exist (e.g. deleted with the last dataset)
+    with Session() as session:
+        session.execute(delete(Selection))
+        session.commit()
+    service = _get_dataset_service(Session())
+    _import(service, project_id)
+    with Session() as session:
+        selections = session.execute(select(Selection)).scalars().all()
+        assert len(selections) == 1
+        assert (
+            selections[0].modification_id,
+            selections[0].organism_id,
+            selections[0].technology_id,
+        ) == (1, 1, 1)
+        assert service._annotation_service._selection_ids == [selections[0].id]
+
+
+def test_import_dataset_dry_run_does_not_create_selection(
+    Session, selection, project  # noqa
+):
+    project_id = project[0].id
+    with Session() as session:
+        session.execute(delete(Selection))
+        session.commit()
+    service = _get_dataset_service(Session())
+    _import(service, project_id, dry_run_flag=True)
+    with Session() as session:
+        assert session.scalar(select(func.count()).select_from(Selection)) == 0
+    assert service._annotation_service._annotated is False
+
+
 def test_import_dataset_dry_run(Session, selection, project, freezer):  # noqa
     service = _get_dataset_service(Session())
     file = StringIO(GOOD_EUF_FILE)
@@ -259,7 +352,6 @@ def test_import_dataset_dry_run(Session, selection, project, freezer):  # noqa
         organism_id=1,
         annotation_source=AnnotationSource.ENSEMBL,
         dry_run_flag=True,
-        dataset_id="XXXXXXXXXXXX",
     )
 
     assert dataset_id == "DRYRUNDRYRUN"
@@ -384,6 +476,85 @@ def test_import_dataset_update_with_change(
         assert data[0].score == 555
 
 
+def _import_new_dataset(service, project_id, **kwargs):
+    args = {
+        "source": "test",
+        "project_id": project_id,
+        "title": "title",
+        "assembly_id": 1,
+        "modification_ids": [1],
+        "technology_id": 1,
+        "organism_id": 1,
+        "annotation_source": AnnotationSource.ENSEMBL,
+    }
+    args.update(kwargs)
+    return service.import_dataset(
+        StringIO(kwargs.pop("euf_file", GOOD_EUF_FILE)), **args
+    )
+
+
+def _get_state(Session):
+    with Session() as session:
+        data = session.execute(
+            select(Data.id, Data.dataset_id, Data.name, Data.score)
+        ).all()
+        association = session.execute(
+            select(
+                DatasetModificationAssociation.dataset_id,
+                DatasetModificationAssociation.modification_id,
+            )
+        ).all()
+        datasets = session.execute(select(Dataset.id, Dataset.title)).all()
+    return data, association, datasets
+
+
+def test_import_dataset_dry_run_unknown_eufid(Session, selection, project):  # noqa
+    service = _get_dataset_service(Session())
+    with pytest.raises(DatasetUpdateError) as exc:
+        service.import_dataset(
+            StringIO(GOOD_EUF_FILE),
+            source="test",
+            project_id=project[0].id,
+            title="title",
+            assembly_id=1,
+            modification_ids=[1],
+            technology_id=1,
+            organism_id=1,
+            annotation_source=AnnotationSource.ENSEMBL,
+            dry_run_flag=True,
+            dataset_id="XXXXXXXXXXXX",
+        )
+    assert str(exc.value) == "No such dataset: 'XXXXXXXXXXXX'."
+    assert _get_state(Session) == ([], [], [])
+
+
+def test_import_dataset_update_dry_run(Session, selection, project):  # noqa
+    service = _get_dataset_service(Session())
+    project_id = project[0].id
+    dataset_id = _import_new_dataset(service, project_id)
+    before = _get_state(Session)
+    assert [row.score for row in before[0]] == [1000]
+    service._annotation_service._annotated = False
+
+    # valid update (new scores), not applied
+    result = service.import_dataset(
+        StringIO(GOOD_EUF_FILE.replace("1000", "555")),
+        source="test",
+        project_id=project_id,
+        title="title",
+        assembly_id=1,
+        modification_ids=[1],
+        technology_id=1,
+        organism_id=1,
+        annotation_source=AnnotationSource.ENSEMBL,
+        dry_run_flag=True,
+        dataset_id=dataset_id,
+    )
+    assert result == dataset_id
+    assert _get_state(Session) == before
+    assert service._annotation_service._annotated is False
+
+
 def test_import_dataset_update_fail(Session, selection, dataset, project):  # noqa
     service = _get_dataset_service(Session())
     with pytest.raises(DatasetUpdateError) as exc:
@@ -445,3 +616,39 @@ def test_delete_dataset(Session, dataset, bam_file):
             "dataset00001_1.bam",
             "dataset00001_2.bam",
         ]
+
+
+def test_delete_dataset_removes_bam_files_after_commit(Session, dataset, bam_file):
+    service = _get_dataset_service(Session())
+    names = [
+        b.storage_file_name
+        for b in Session().scalars(select(BamFile).filter_by(dataset_id="dataset00001"))
+    ]
+    service.delete_dataset(dataset[0])
+    assert [p.name for p in service._file_service.removed_files] == names
+    # records of dataset[0] are gone from the database, but not the one of dataset[1]
+    assert service._file_service.bam_records_at_remove == 1
+
+
+def _counts(session):
+    return {
+        model: session.scalar(select(func.count()).select_from(model))
+        for model in (Dataset, Data, DatasetModificationAssociation, BamFile)
+    }
+
+
+@pytest.mark.parametrize("failing_step", ["delete_bam_file_records", "commit"])
+def test_delete_dataset_is_atomic(Session, dataset, bam_file, mocker, failing_step):
+    service = _get_dataset_service(Session())
+    session = Session()
+    before = _counts(session)
+    # fail late: data records and associations are already deleted (not committed)
+    target = service._file_service if failing_step != "commit" else service._session
+    mocker.patch.object(target, failing_step, side_effect=RuntimeError("runtime"))
+    with pytest.raises(RuntimeError, match="runtime"):
+        service.delete_dataset(dataset[0])
+    after = _counts(session)
+    # nothing was deleted: not the data, not the associations, not the BAM records
+    assert after == before
+    # and the files on disk are kept
+    assert service._file_service.removed_files == []

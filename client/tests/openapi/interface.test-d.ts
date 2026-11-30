@@ -18,12 +18,13 @@ import type { components as ProjectSpec } from './.schemas/project'
 import type { components as UploadSpec } from './.schemas/upload'
 import type { components as UserSpec } from './.schemas/user'
 
-import type { Assembly } from '@/services/assembly'
+import type { Annotation } from '@/services/annotation'
+import type { Assembly, AssemblySource } from '@/services/assembly'
 import type { BamFile } from '@/services/bamfile'
 import type { BioTypesResponse } from '@/services/biotype'
 import type { Chrom } from '@/services/chrom'
 import type { ClosestRecord, IntersectRecord, SubtractRecord } from '@/services/comparison'
-import type { Dataset, DatasetSummaryResponse, MayChangeDatasetResponse } from '@/services/dataset'
+import type { Dataset, DatasetCountResponse, MayChangeDatasetResponse } from '@/services/dataset'
 import type { UploadResponse } from '@/services/dataset-upload'
 import type { DetectionMethod } from '@/services/detection-method'
 import type { FeaturesResponse } from '@/services/feature'
@@ -38,14 +39,14 @@ import type {
 import type {
   GenomicContextResponse,
   ModificationResponse,
-  SiteSummaryResponse,
+  SiteCountResponse,
   SiteWiseResponse,
   TargetSitesResponse
 } from '@/services/modification'
 import type { Modomics } from '@/services/modomics'
 import type { Project } from '@/services/project'
 import type { RnaType } from '@/services/rna-type'
-import type { Selection } from '@/services/selection'
+import type { ProjectSelection, Selection } from '@/services/selection'
 import type { Taxa } from '@/services/taxa'
 import type { PostFileResponse } from '@/services/upload'
 import type { LoginResponse } from '@/services/user'
@@ -59,7 +60,10 @@ expectTypeOf<Item<Attachment['schemas']['BamFileList']>>().toEqualTypeOf<BamFile
 
 // --- browse ---
 
+// ProjectSelection uses toExtend, as Selection (catalog): the client does not consume `phylum`.
+
 expectTypeOf<Item<Browse['schemas']['Project']>>().toEqualTypeOf<Project>()
+expectTypeOf<Item<Browse['schemas']['ProjectSelection']>>().toExtend<ProjectSelection>()
 
 // --- catalog ---
 
@@ -73,6 +77,8 @@ expectTypeOf<Item<Catalog['schemas']['Method']>>().toEqualTypeOf<DetectionMethod
 expectTypeOf<Item<Catalog['schemas']['Selection']>>().toExtend<Selection>()
 expectTypeOf<Item<Catalog['schemas']['Chromosome']>>().toEqualTypeOf<Chrom>()
 expectTypeOf<Item<Catalog['schemas']['Assembly']>>().toEqualTypeOf<Assembly>()
+expectTypeOf<Catalog['schemas']['InstalledSource']>().toEqualTypeOf<AssemblySource | null>()
+expectTypeOf<Item<Catalog['schemas']['Annotation']>>().toEqualTypeOf<Annotation>()
 expectTypeOf<Catalog['schemas']['Biotype']>().toEqualTypeOf<BioTypesResponse>()
 expectTypeOf<Catalog['schemas']['Feature']>().toEqualTypeOf<FeaturesResponse>()
 expectTypeOf<Catalog['schemas']['Gene']>().toEqualTypeOf<string[]>()
@@ -86,7 +92,7 @@ expectTypeOf<Comparison['schemas']['Subtract']>().toEqualTypeOf<{ records: Subtr
 // --- dataset ---
 
 expectTypeOf<Item<DatasetSpec['schemas']['Dataset']>>().toEqualTypeOf<Dataset>()
-expectTypeOf<DatasetSpec['schemas']['Count']>().toEqualTypeOf<DatasetSummaryResponse>()
+expectTypeOf<DatasetSpec['schemas']['Count']>().toEqualTypeOf<DatasetCountResponse>()
 expectTypeOf<DatasetSpec['schemas']['Permission']>().toEqualTypeOf<MayChangeDatasetResponse>()
 expectTypeOf<DatasetSpec['schemas']['DatasetCreated']>().toEqualTypeOf<DatasetPostResponse>()
 expectTypeOf<DatasetSpec['schemas']['AddDatasetBody']>().toEqualTypeOf<DatasetPostRequest>()
@@ -94,7 +100,7 @@ expectTypeOf<DatasetSpec['schemas']['AddDatasetBody']>().toEqualTypeOf<DatasetPo
 // --- modification ---
 
 expectTypeOf<ModificationSpec['schemas']['Search']>().toEqualTypeOf<ModificationResponse>()
-expectTypeOf<ModificationSpec['schemas']['Count']>().toEqualTypeOf<SiteSummaryResponse>()
+expectTypeOf<ModificationSpec['schemas']['Count']>().toEqualTypeOf<SiteCountResponse>()
 expectTypeOf<ModificationSpec['schemas']['Site']>().toEqualTypeOf<SiteWiseResponse>()
 expectTypeOf<ModificationSpec['schemas']['Context']>().toEqualTypeOf<GenomicContextResponse>()
 expectTypeOf<ModificationSpec['schemas']['BED6']>().toEqualTypeOf<TargetSitesResponse>()

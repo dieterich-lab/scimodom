@@ -38,15 +38,23 @@ def test_import_limits():
 
 
 def test_ensembl():
-    CURRENT_RELEASE = 110
-    assert Ensembl.RELEASE == Ensembl(CURRENT_RELEASE)
+    release = 110
+    archive = "jul2023"
     assert Ensembl.FTP.value == "https://ftp.ensembl.org/pub"
-    assert Ensembl.REST.value == "http://jul2023.rest.ensembl.org"
-    assert Ensembl.ARCHIVE.value == "https://jul2023.archive.ensembl.org"
+    assert Ensembl.REST.value(archive=archive) == "http://jul2023.rest.ensembl.org"
+    assert (
+        Ensembl.ARCHIVE.value(archive=archive) == "https://jul2023.archive.ensembl.org"
+    )
     assert Ensembl.DATA.value == "info/data"
     assert Ensembl.ASM.value == "info/assembly"
-    assert Ensembl.ASM_MAPPING.value == f"release-{CURRENT_RELEASE}/assembly_chain"
-    assert Ensembl.FASTA.value == f"release-{CURRENT_RELEASE}/fasta"
+    assert (
+        Ensembl.ASM_MAPPING.value(release=release)
+        == f"release-{release}/assembly_chain"
+    )
+    assert Ensembl.FASTA.value(release=release) == f"release-{release}/fasta"
+    assert (
+        Ensembl.ANNOTATION.value(release=release, fmt="gtf") == f"release-{release}/gtf"
+    )
     assert len(Ensembl) == 8
 
 
@@ -57,6 +65,7 @@ def test_annotation_source():
 
 
 def test_assembly_file_type():
+    assert AssemblyFileType.MANIFEST == AssemblyFileType("manifest.json")
     assert AssemblyFileType.INFO == AssemblyFileType("info.json")
     assert AssemblyFileType.RELEASE == AssemblyFileType("release.json")
     assert AssemblyFileType.CHROM == AssemblyFileType("chrom.sizes")
@@ -91,9 +100,12 @@ def test_assembly_file_type():
         == "organism.assembly.dna.chromosome.chrom.fa.gz.gzi"
     )
     assert AssemblyFileType.common() == (
+        AssemblyFileType.MANIFEST,
+        AssemblyFileType.CHROM,
+    )
+    assert AssemblyFileType.legacy() == (
         AssemblyFileType.INFO,
         AssemblyFileType.RELEASE,
-        AssemblyFileType.CHROM,
     )
     assert AssemblyFileType.fasta() == (
         AssemblyFileType.DNA,
@@ -106,7 +118,7 @@ def test_assembly_file_type():
     assert AssemblyFileType.is_fasta(AssemblyFileType.DNA_IDX) is True
     assert AssemblyFileType.is_fasta(AssemblyFileType.DNA_BGZ) is True
     assert AssemblyFileType.is_fasta("test") is False
-    assert len(AssemblyFileType) == 7
+    assert len(AssemblyFileType) == 8
 
 
 def test_targets_fie_type():

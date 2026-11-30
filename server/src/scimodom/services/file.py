@@ -1,28 +1,27 @@
-import logging
+"""Classes and methods to interact with the file system."""
+
 import gzip
+import logging
 import os
 import re
-from enum import Enum
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
-from fcntl import flock, LOCK_SH, LOCK_EX, LOCK_UN, LOCK_NB, lockf
-from functools import cache
-from os import unlink, rename, makedirs, stat, close, umask, replace
-from os.path import join, exists, dirname, basename, isfile
+from enum import Enum
+from errno import EACCES, EAGAIN
+from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, lockf
+from functools import cache, partial
+from os import close, makedirs, rename, replace, stat, umask, unlink
+from os.path import basename, dirname, exists, isfile, join
 from pathlib import Path
 from shutil import copyfileobj, rmtree
-from tempfile import mkstemp, NamedTemporaryFile
+from tempfile import mkstemp
 from typing import (
-    Optional,
     IO,
-    List,
-    Dict,
-    TextIO,
-    BinaryIO,
-    Iterable,
     Any,
+    BinaryIO,
     ClassVar,
-    Generator,
-    Callable,
+    Optional,
+    TextIO,
 )
 from uuid import uuid4
 
@@ -35,34 +34,44 @@ from sqlalchemy.sql.operators import and_
 
 from scimodom.config import get_config
 from scimodom.database.database import get_session
-from scimodom.database.models import Dataset, BamFile, Taxa, Assembly, AssemblyVersion
-from scimodom.utils.specs.enums import AssemblyFileType, TargetsFileType
+from scimodom.database.models import (
+    Assembly,
+    AssemblyVersion,
+    BamFile,
+    Dataset,
+    Taxa,
+)
+from scimodom.utils.specs.enums import (
+    AssemblyFileType,
+    IndexCacheType,
+    TargetsFileType,
+)
 
 logger = logging.getLogger(__name__)
 
 
 DEFAULT_MODE = 0o660
+PRIVATE_MODE = 0o600  # owner only
 COPY_BUFSIZE = 128 * 1024
 
 
-def write_opener(path, flags):
-    old_umask = umask(0o07)
-    try:
-        return os.open(path, flags, DEFAULT_MODE)
-    finally:
-        umask(old_umask)
+class CacheUpdateAlreadyRunning(Exception):
+    """Exception for handling running cache updates."""
 
 
-class SunburstUpdateAlreadyRunning(Exception):
-    """Exception for handling running chart updates."""
+class CacheNotAvailableException(Exception):
+    """Exception for a cache that was never generated.
 
-    pass
+    :param cache: The cache that must be updated
+    """
+
+    def __init__(self, cache: IndexCacheType):
+        super().__init__(f"Cache '{cache.value}' is not available")
+        self.cache = cache
 
 
 class FileTooLarge(Exception):
     """Exception for handling large files."""
-
-    pass
 
 
 class _Status(str, Enum):
@@ -90,7 +99,7 @@ class FileService:
 
     ANNOTATION_DEST: ClassVar[str] = "annotation"
     GENE_CACHE_DEST: ClassVar[Path] = Path("cache", "gene", "selection")
-    SUNBURST_CACHE_DEST: ClassVar[Path] = Path("cache", "sunburst")
+    INDEX_CACHE_DEST: ClassVar[Path] = Path("cache", "index")
     ASSEMBLY_DEST: ClassVar[str] = "assembly"
     METADATA_DEST: ClassVar[str] = "metadata"
     REQUEST_DEST: ClassVar[str] = "project_requests"
@@ -120,7 +129,7 @@ class FileService:
             self._get_annotation_parent_dir(),
             self._get_assembly_parent_dir(),
             self._get_gene_cache_dir(),
-            self._get_sunburst_cache_dir(),
+            self._get_index_cache_dir(),
             self._get_bam_files_parent_dir(),
         ]:
             self._create_folder(path)
@@ -202,17 +211,23 @@ class FileService:
         """
         return open(Path(self._import_path, name))
 
-    # Annotation incl. extended annotations (miRNA targets, RBP binding sites, etc.)
+    # Annotation incl. extended annotations
 
-    def get_annotation_dir(self, taxa_id: int) -> Path:
-        """Construct path to annotation files.
+    def get_annotation_dir(
+        self, taxa_id: int, assembly_name: str | None = None
+    ) -> Path:
+        """Construct parent path to annotation files.
 
         :param taxa_id: Taxa ID
-        :type taxa_id: int
-        :returns: Path to annotation directory
-        :rtype: Path
+        :param assembly_name: Assembly name. If None, it is inferred from
+        the current assembly version. Callers that know which assembly
+        they mean should pass it explicitly.
+        :return: Path to annotation directory
         """
-        assembly_name = self._get_current_assembly_name_from_taxa_id(taxa_id)
+        if assembly_name is None:
+            assembly_name = self._get_current_assembly_name_from_taxa_id(
+                taxa_id,
+            )
         organism = self._get_organism_from_taxa_id(taxa_id)
         return Path(
             self._get_annotation_parent_dir(),
@@ -220,21 +235,69 @@ class FileService:
             assembly_name,
         )
 
+    def get_annotation_release_dir(
+        self,
+        taxa_id: int,
+        source: str,
+        release: int,
+        assembly_name: str | None = None,
+    ) -> Path:
+        """Construct path to the annotation files of one source and release.
+
+        :param taxa_id: Taxa ID
+        :param source: Annotation source e.g. "ensembl"
+        :param release: Annotation release
+        :param assembly_name: Assembly name. If None, it is inferred from
+        the current assembly version.
+        :return: Path to annotation release directory
+        """
+        return Path(
+            self.get_annotation_dir(taxa_id, assembly_name=assembly_name),
+            source,
+            str(release),
+        )
+
+    def create_annotation_release_dir(
+        self,
+        taxa_id: int,
+        source: str,
+        release: int,
+        assembly_name: str | None = None,
+    ) -> Path:
+        """Create the annotation directory of one source and release.
+
+        :param taxa_id: Taxa ID
+        :param source: Annotation source e.g. "ensembl"
+        :param release: Annotation release
+        :param assembly_name: Assembly name. If None, it is inferred
+        from the current assembly version.
+        :raise FileExistsError: If the directory already exists
+        :return: Path to annotation release directory
+        """
+        path = self.get_annotation_release_dir(
+            taxa_id, source, release, assembly_name=assembly_name
+        )
+        if path.exists():
+            raise FileExistsError(
+                f"Annotation release directory exists: '{path}'.",
+            )
+        self._create_folder(path)
+        return path
+
     def open_annotation_targets_file(
         self, taxa_id: int, target_type: TargetsFileType, chrom: str
     ) -> TextIO:
         """Open a target annotation file for reading.
 
         :param taxa_id: Taxa ID
-        :type taxa_id: int
         :param target_type: Which file to open
-        :type target_type: TargetsFileType
         :param chrom: Chromosome (for split targets file)
-        :type chrom: str
-        :returns: File handle
-        :rtype: TextIO
+        :return: File handle
         """
-        path = Path(self.get_annotation_dir(taxa_id), target_type.value(chrom=chrom))
+        path = Path(
+            self.get_annotation_dir(taxa_id),
+            target_type.value(chrom=chrom),
+        )
         return open(path, "r")
 
     def _get_annotation_parent_dir(self) -> Path:
@@ -245,107 +308,138 @@ class FileService:
     def get_gene_cache(self, selection_id: int) -> Iterable[str]:
         """Retrieve gene list for a given selection.
 
-        In the case that a project was created but no data was uploaded so far
-        the gene cache may not be initialized and a FileNotFoundError may be
-        generated.
-
         :param selection_id: Selection ID
-        :type selection_id: int
         :returns: The genes of the selection
-        :rtype: list[str]
         """
-        path = Path(self._get_gene_cache_dir(), str(selection_id))
-        with open(path) as fh:
-            flock(fh.fileno(), LOCK_SH)
-            genes = fh.read().strip().split()
-            flock(fh.fileno(), LOCK_UN)
-            return genes
+        with self.open_file_for_reading(
+            Path(self._get_gene_cache_dir(), str(selection_id))
+        ) as fh:
+            return fh.read().strip().split()
 
-    def update_gene_cache(self, selection_id: int, genes: Iterable[str]) -> None:
+    def update_gene_cache(
+        self,
+        selection_id: int,
+        genes: Iterable[str],
+    ) -> None:
         """Update gene cache for a selection ID.
 
         :param selection_id: The selection_id in question.
-        :type selection_id: int
         :param genes: The gene names
-        :type genes: Iterable[str]
         """
-        path = Path(self._get_gene_cache_dir(), str(selection_id))
-        with open(path, "w", opener=write_opener) as fh:
-            flock(fh.fileno(), LOCK_EX)
-            for g in genes:
-                print(g, file=fh)
-            flock(fh.fileno(), LOCK_UN)
+        self._update_cache_file(
+            self._get_gene_cache_dir(),
+            str(selection_id),
+            (f"{gene}\n" for gene in genes),
+        )
 
     def delete_gene_cache(self, selection_id: int) -> None:
         """Remove a gene cache file for a given selection.
 
         :param selection_id: Selection ID
-        :type selection_id: int
         """
         path = Path(self._get_gene_cache_dir(), str(selection_id))
         path.unlink()
 
-    def open_sunburst_cache(self, name: str) -> TextIO:
-        """Open a sunburst file for reading.
+    def open_index_cache(self, cache: IndexCacheType, name: str) -> TextIO:
+        """Open a file of the index cache for reading.
 
+        The file name is chosen by the caller (the service that owns the
+        content), this service only knows the cache directory.
+
+        :param cache: The cache the file belongs to
         :param name: File name
-        :type name: str
-        :returns: Opened file handle for reading
-        :rtype: TextIO
+        :raises CacheNotAvailableException: If the file was never generated
+        :return: Opened file handle for reading
         """
-        file_path = Path(self._get_sunburst_cache_dir(), f"{name}.json")
-        return open(file_path)
-
-    def update_sunburst_cache(
-        self, name: str, generator: Generator[str, None, None]
-    ) -> None:
-        """Update a sunburst file content.
-
-        :param name: File name
-        :type name: str
-        :param generator: Content to be written to file.
-        :type generator: Generator
-        """
-        final_file_path = Path(self._get_sunburst_cache_dir(), f"{name}.json")
         try:
-            temporary_file_path = None
-            with NamedTemporaryFile(
-                mode="w", dir=self._get_sunburst_cache_dir(), delete=False
-            ) as fp:
-                for data in generator:
-                    fp.write(data)
-                temporary_file_path = fp.name
-            replace(temporary_file_path, final_file_path)
-        except IOError:
-            if temporary_file_path is not None and isfile(temporary_file_path):
-                unlink(temporary_file_path)
+            return self.open_file_for_reading(
+                Path(self._get_index_cache_dir(), name),
+            )
+        except FileNotFoundError as exc:
+            raise CacheNotAvailableException(cache) from exc
 
-    def run_sunburst_update(self, do_it: Callable[[], None]) -> None:
-        """Perform a sunburst update.
+    def update_index_cache(self, name: str, generator: Iterable[str]) -> None:
+        """Update a file of the index cache.
+
+        :param name: File name
+        :param generator: Content to be written to file.
+        """
+        self._update_cache_file(
+            self._get_index_cache_dir(), name, generator, PRIVATE_MODE
+        )
+
+    def run_index_update(
+        self, cache: IndexCacheType, do_it: Callable[[], None]
+    ) -> None:
+        """Perform an update of a cache of the index.
+
+        See :meth:`_run_cache_update`. Each cache has its own lock,
+        so that different caches may be updated at the same time.
+
+        :param cache: The cache to update
+        :param do_it: Callable to perform the update
+        :raises CacheUpdateAlreadyRunning: If another process is already
+        running the update, which will also take care of this request
+        """
+        self._run_cache_update(self._get_index_cache_dir(), cache.value, do_it)
+
+    @staticmethod
+    def _update_cache_file(
+        cache_dir: Path,
+        name: str,
+        chunks: Iterable[str],
+        mode: int = DEFAULT_MODE,
+    ) -> None:
+        """Atomically replace the content of a cache file.
+
+        The content is written to a temporary file in the same directory, and
+        then moved into place with os.replace (atomic on POSIX when
+        source and destination are on the same file system). Readers that
+        open the previous file keep reading it, and subsequent readers get
+        the new one. On failure, the temporary file is removed, the cache file
+        is not modified, and the error is raised.
+
+        The permissions of the new file are set when it is created.
+        """
+        final_path = Path(cache_dir, name)
+        temporary_path = Path(cache_dir, f".{name}.{uuid4().hex}.tmp")
+        try:
+            with open(
+                temporary_path, "x", opener=partial(_write_opener, mode=mode)
+            ) as fh:
+                for chunk in chunks:
+                    fh.write(chunk)
+            replace(temporary_path, final_path)
+        except BaseException:
+            temporary_path.unlink(missing_ok=True)
+            raise
+
+    @staticmethod
+    def _run_cache_update(
+        cache_dir: Path, name: str, do_it: Callable[[], None]
+    ) -> None:
+        """Perform a cache update.
 
         This function will run the routine passed as long as someone
         requests it. If another processes is already executing this routine,
-        the duty is passed to that processes. This case is signalled
-        by raising a SunburstUpdateAlreadyRunning exception.
+        the duty is passed to that processes, and a CacheUpdateAlreadyRunning
+        exception is raised.
 
-        To communicate with other instances of itself this function uses
-        a lock file 'lock' in the cache/sunburst to ensure that only one
-        instance is active at any time. Another file 'update_marker' in the same
-        place is used to signal that another run is required. Everyone may
-        touch the marker. Only the instance holding the lock may remove it.
-        By removing it, the active instance promises to do another run.
-
-        :param do_it: Callable to perform the update
-        :type do_it: Callable
+        A lock file '<name>.lock' ensures that only one instance is active
+        at any time. The '<name>.update_marker' file is used to signal
+        that another run is required. Everyone may touch the marker. Only
+        the instance holding the lock may remove it, promising another run.
         """
-        lock_file = Path(self._get_sunburst_cache_dir(), "lock")
-        update_marker = Path(self._get_sunburst_cache_dir(), "update_marker")
+        lock_file = Path(cache_dir, f"{name}.lock")
+        update_marker = Path(cache_dir, f"{name}.update_marker")
         update_marker.touch(exist_ok=True)
         with open(lock_file, "w") as fh:
             try:
                 lockf(fh, LOCK_EX | LOCK_NB)
-            except OSError:
-                raise SunburstUpdateAlreadyRunning()
+            except OSError as exc:
+                if exc.errno in (EACCES, EAGAIN):
+                    raise CacheUpdateAlreadyRunning() from exc
+                raise
             while isfile(update_marker):
                 update_marker.unlink()
                 do_it()
@@ -354,8 +448,8 @@ class FileService:
     def _get_gene_cache_dir(self) -> Path:
         return Path(self._data_path, self.GENE_CACHE_DEST)
 
-    def _get_sunburst_cache_dir(self) -> Path:
-        return Path(self._data_path, self.SUNBURST_CACHE_DEST)
+    def _get_index_cache_dir(self) -> Path:
+        return Path(self._data_path, self.INDEX_CACHE_DEST)
 
     # Project related
 
@@ -363,18 +457,15 @@ class FileService:
         """Open a metadata file for writing.
 
         :param project_id: Sci-ModoM ID (SMID)
-        :type project_id: str
-        :returns: File handle
-        :rtype: TextIO
+        :return: File handle
         """
         metadata_file = Path(self._get_project_metadata_dir(), f"{project_id}.json")
-        return open(metadata_file, "w", opener=write_opener)
+        return open(metadata_file, "w", opener=_write_opener)
 
     def delete_project_metadata_file(self, project_id: str) -> None:
         """Remove a metadata file.
 
         :param project_id: Sci-ModoM ID (SMID)
-        :type project_id: str
         """
         path = Path(self._get_project_metadata_dir(), f"{project_id}.json")
         path.unlink()
@@ -389,7 +480,7 @@ class FileService:
         """
         path = Path(self._get_project_request_file_path(request_uuid))
         logger.info(f"Writing project request to {path}...")
-        return open(path, "w", opener=write_opener)
+        return open(path, "w", opener=_write_opener)
 
     def open_project_request_file(self, request_uuid) -> TextIO:
         """Open a metadata (request) file for reading.
@@ -429,27 +520,20 @@ class FileService:
         assembly_name: str | None = None,
         chrom: str | None = None,
     ) -> Path:
-        """Construct an assembly file path for a given organism.
-
-        Provide a general constructor for all assembly file types.
-        Restricted interface methods are used to interact
-        with different file types (cf. below).
+        """Construct an assembly file path for a given taxon.
 
         :param taxa_id: Taxa ID
-        :type taxa_id: int
         :param file_type: Type of assembly file
-        :type file_type: AssemblyFileType
         :param assembly_name: Assembly name. Required if file_type is CHAIN.
         If None, it is inferred from the current assembly version.
-        :type assembly_name: str | None
         :param chrom: Required if file_type is DNA, DNA_IDX, or DNA_BGZ.
-        :type chrom: str | None
-        :raises ValueError: If missing arguments
+        :raise ValueError: If missing arguments
         :return: Full path to file
-        :rtype: Path
         """
         file_name = file_type.value
-        current_assembly_name = self._get_current_assembly_name_from_taxa_id(taxa_id)
+        current_assembly_name = self._get_current_assembly_name_from_taxa_id(
+            taxa_id,
+        )
         if AssemblyFileType.is_chain(file_type):
             if assembly_name is None:
                 raise ValueError("Missing required parameter 'assembly_name'.")
@@ -468,26 +552,34 @@ class FileService:
                 organism=organism, assembly=current_assembly_name, chrom=chrom
             )
 
-        return Path(self._get_assembly_dir(taxa_id, current_assembly_name), file_name)
+        return Path(
+            self._get_assembly_dir(taxa_id, current_assembly_name),
+            file_name,
+        )
 
-    def open_assembly_file(self, taxa_id: int, file_type: AssemblyFileType) -> TextIO:
+    def open_assembly_file(
+        self,
+        taxa_id: int,
+        file_type: AssemblyFileType,
+    ) -> TextIO:
         """Open an assembly file for reading.
 
         :param taxa_id: Taxa ID
-        :type taxa_id: int
         :param file_type: Type of assembly file (CHROM, INFO, RELEASE)
-        :type file_type: AssemblyFileType
-        :raises NotImplementedError: If file_type is CHAIN,
+        :raise NotImplementedError: If file_type is CHAIN,
         DNA, DNA_IDX, DNA_BGZ.
         :return: Opened file handle for reading
-        :rtype: TextIO
         """
         if AssemblyFileType.is_chain(file_type) or AssemblyFileType.is_fasta(file_type):
             raise NotImplementedError()
         path = self.get_assembly_file_path(taxa_id, file_type)
         return open(path)
 
-    def create_assembly_file(self, taxa_id: int, file_type: AssemblyFileType) -> TextIO:
+    def create_assembly_file(
+        self,
+        taxa_id: int,
+        file_type: AssemblyFileType,
+    ) -> TextIO:
         """Open an assembly file for writing.
 
         If missing, the parent directory is created.
@@ -495,19 +587,16 @@ class FileService:
         For DNA sequence files, use create_dna_sequence_file().
 
         :param taxa_id: Taxa ID
-        :type taxa_id: int
         :param file_type: Type of assembly file (CHROM, INFO, RELEASE)
-        :type file_type: AssemblyFileType
-        :raises NotImplementedError: If file_type is CHAIN,
+        :raise NotImplementedError: If file_type is CHAIN,
         DNA, DNA_IDX, DNA_BGZ.
         :return: Opened file handle for writing
-        :rtype: TextIO
         """
         if AssemblyFileType.is_chain(file_type) or AssemblyFileType.is_fasta(file_type):
             raise NotImplementedError()
         path = self.get_assembly_file_path(taxa_id, file_type)
         self._create_folder(path.parent)
-        return open(path, "x", opener=write_opener)
+        return open(path, "x", opener=_write_opener)
 
     def create_chain_file(self, taxa_id: int, assembly_name: str) -> BinaryIO:
         """Create chain file for writing (binary mode).
@@ -527,7 +616,7 @@ class FileService:
             assembly_name=assembly_name,
         )
         self._create_folder(path.parent)
-        return open(path, "xb", opener=write_opener)
+        return open(path, "xb", opener=_write_opener)
 
     def create_dna_sequence_file(self, taxa_id: int, chrom: str) -> BinaryIO:
         """Create DNA sequence file for writing (binary mode).
@@ -548,7 +637,7 @@ class FileService:
             chrom=chrom,
         )
         self._create_folder(path.parent)
-        return self._safe_create_file(path, "xb", opener=write_opener)
+        return self._safe_create_file(path, "xb", opener=_write_opener)
 
     def index_dna_sequence_file(self, taxa_id: int, chrom: str) -> None:
         """Index a DNA sequence file.
@@ -587,67 +676,70 @@ class FileService:
     ) -> bool:
         """Check if directory structure and files exist for a given assembly.
 
-        This is done heuristically depending on the assembly.
-        The file content is not validated.
+        The current assembly is expected to be complete
+        (manifest, chrom.sizes, and all DNA sequence files), any
+        other assembly only needs its chain file. The file content
+        is not validated.
 
         :param taxa_id: Taxa ID
-        :type taxa_id: int
-        :param assembly_name: Assembly name. If None, it is inferred
-        from the current assembly version, and this determines which
-        files are checked.
-        :type assembly_name: str | None
-        :raises FileExistsError: If the assembly directory is in a
-        corrupted state, i.e. files exist where none are expected,
-        or there are missing files.
-        :return: True if all required files exist, else False. An
-        empty assembly directory returns False.
-        :rtype: bool
+        :param assembly_name: Assembly name. If None, or if it is the
+        name of the current assembly, the current assembly is checked.
+        :raise FileExistsError: If the directory of the current
+        assembly is not empty, but files are missing. The missing
+        files are given as notes.
+        :return: True if all required files exist, else False. A
+        missing or empty assembly directory returns False.
         """
-        current_assembly_name = self._get_current_assembly_name_from_taxa_id(taxa_id)
-        # fail-safe
-        if assembly_name == current_assembly_name:
-            assembly_name = None
+        current_assembly_name = self._get_current_assembly_name_from_taxa_id(
+            taxa_id,
+        )
+        if assembly_name is None or assembly_name == current_assembly_name:
+            return self._check_if_current_assembly_exists(
+                taxa_id, current_assembly_name
+            )
+        return self.get_assembly_file_path(
+            taxa_id, AssemblyFileType.CHAIN, assembly_name=assembly_name
+        ).is_file()
 
-        if assembly_name is not None:
-            if not self._get_assembly_dir(taxa_id, assembly_name).is_dir():
-                return False
-            else:
-                return self.get_assembly_file_path(
-                    taxa_id, AssemblyFileType.CHAIN, assembly_name=assembly_name
-                ).is_file()
-        else:
-            assembly_dir = self._get_assembly_dir(taxa_id, current_assembly_name)
-            if not assembly_dir.is_dir():
-                return False
-            else:
-                try:
-                    assembly_files = [
-                        self.get_assembly_file_path(taxa_id, file_type)
-                        for file_type in AssemblyFileType.common()
-                    ]
+    def _check_if_current_assembly_exists(
+        self, taxa_id: int, assembly_name: str
+    ) -> bool:
+        assembly_dir = self._get_assembly_dir(taxa_id, assembly_name)
+        if not assembly_dir.is_dir() or not any(assembly_dir.iterdir()):
+            return False
+        missing = [
+            p for p in self._get_expected_current_files(taxa_id) if not p.is_file()
+        ]
+        if missing:
+            exc = FileExistsError(
+                f"Files exist for assembly '{assembly_name}'.",
+            )
+            for path in missing:
+                exc.add_note(f"Missing: {path}")
+            raise exc
+        return True
 
-                    with self.open_assembly_file(taxa_id, AssemblyFileType.CHROM) as fh:
-                        chroms = [line.split()[0] for line in fh.readlines()]
-                    for chrom in chroms:
-                        for file_type in AssemblyFileType.fasta():
-                            assembly_files.append(
-                                self.get_assembly_file_path(
-                                    taxa_id, file_type, chrom=chrom
-                                )
-                            )
-                    if all(p.is_file() for p in assembly_files):
-                        return True
-                    else:
-                        raise FileExistsError(
-                            f"Files exist for assembly '{current_assembly_name}'."
-                        )
-                except FileNotFoundError:
-                    if any(assembly_dir.iterdir()):
-                        raise FileExistsError(
-                            f"Files exist for assembly '{current_assembly_name}'."
-                        )
-                    else:
-                        return False
+    def _get_expected_current_files(self, taxa_id: int) -> list[Path]:
+        paths = [
+            self.get_assembly_file_path(taxa_id, file_type)
+            for file_type in AssemblyFileType.common()
+        ]
+        chrom_path = self.get_assembly_file_path(
+            taxa_id,
+            AssemblyFileType.CHROM,
+        )
+        if chrom_path.is_file():
+            with self.open_assembly_file(
+                taxa_id,
+                AssemblyFileType.CHROM,
+            ) as fh:
+                chroms = [line.split()[0] for line in fh if line.strip()]
+            paths.extend(
+                self.get_assembly_file_path(taxa_id, file_type, chrom=chrom)
+                for chrom in chroms
+                for file_type in AssemblyFileType.fasta()
+            )
+        return paths
 
     @staticmethod
     def _get_dir_name_from_organism(organism) -> str:
@@ -677,6 +769,17 @@ class FileService:
         ).scalar_one()
 
     # uploaded files
+
+    @staticmethod
+    def _handle_upload_error(exception, path) -> None:
+        logger.warning(
+            f"Failed to create file '{path}': {str(exception)} - discarding file."
+        )
+        try:
+            unlink(path)
+        except Exception as unlink_e:
+            logger.warning(f"Failed to delete '{path}': {str(unlink_e)}.")
+        raise exception
 
     def upload_tmp_file(self, stream, max_file_size) -> str:
         fp, path = mkstemp(dir=self._upload_path)
@@ -709,7 +812,7 @@ class FileService:
         self._create_folder(dirname(path))
         try:
             bytes_written = 0
-            with open(path, "wb", opener=write_opener) as fp:
+            with open(path, "wb", opener=_write_opener) as fp:
                 while True:
                     buffer = data_stream.read(self.BUFFER_SIZE)
                     if len(buffer) == 0:
@@ -741,6 +844,23 @@ class FileService:
 
     # BAM file
 
+    @staticmethod
+    def remove_files(paths: Iterable[Path]) -> None:
+        """Remove files from the file system, as clean-up after a commit.
+
+        This never raises: the data was already committed, and a file
+        that cannot be removed is only logged. A missing file is fine.
+
+        :param paths: Paths of files to remove
+        """
+        for path in paths:
+            try:
+                unlink(path)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                logger.warning(f"Failed to delete '{path}': {exc}")
+
     def create_or_update_bam_file(
         self,
         dataset: Dataset,
@@ -748,6 +868,13 @@ class FileService:
         data_stream: IO[bytes],
         max_size: Optional[int],
     ) -> _Status:
+        """Create (or update) a BAM file.
+
+        For update, only the content is changed;
+        not the database record, unless there is an
+        unexpected failure, in which case the record
+        is deleted.
+        """
         try:
             bam_file = self.get_bam_file(dataset, name)
             self._update_bam_file(bam_file, data_stream, max_size)
@@ -757,6 +884,12 @@ class FileService:
             return _Status.CREATED
 
     def get_bam_file(self, dataset: Dataset, name: str) -> BamFile:
+        """Get BAM record by dataset and file name.
+
+        :param dataset: Dataset
+        :param name: Original file name
+        :return: BamFile
+        """
         return self._session.scalars(
             select(BamFile).where(
                 and_(
@@ -766,44 +899,66 @@ class FileService:
         ).one()
 
     def open_bam_file(self, bam_file: BamFile) -> IO[bytes]:
+        """Open a BAM file for writing.
+
+        :param bam_file: BamFile object
+        :return: Opened handle
+        """
         path = self._get_bam_file_path(bam_file)
         return open(path, "rb")
 
-    def get_bam_file_list(self, dataset: Dataset) -> List[Dict[str, Any]]:
-        """Get all BAM files attachment for the given dataset.
+    def get_bam_info_list(self, dataset: Dataset) -> list[dict[str, Any]]:
+        """Get all BAM files attachment info for the given dataset.
 
         :param dataset: Dataset instance
-        :returns: BAM file stat and name for each attachment
+        :return: BAM file stat and name for each attachment
         """
-        items = self._session.scalars(
-            select(BamFile).where(BamFile.dataset_id == dataset.id)
-        ).all()
-        return [self._get_bam_file_info(i) for i in items]
+        return [
+            self._get_bam_file_info(bam) for bam in self._get_dataset_bam_list(dataset)
+        ]
+
+    def delete_bam_file_records(self, dataset: Dataset) -> list[Path]:
+        """Delete the BAM file records (attachments) of a dataset.
+
+        The caller commits, and only then removes the files
+        from the file system with 'remove_files', so that a failure
+        cannot leave records without their files.
+
+        :param dataset: Dataset instance
+        :return: Paths of the stored BAM files to remove after commit
+        """
+        paths = []
+        for bam in self._get_dataset_bam_list(dataset):
+            paths.append(Path(self._get_bam_file_path(bam)))
+            self._session.delete(bam)
+        return paths
 
     def remove_bam_file(self, bam_file: BamFile) -> None:
-        path = self._get_bam_file_path(bam_file)
-        try:
-            unlink(path)
-        except FileNotFoundError:
-            pass
-        self._session.delete(bam_file)
-        self._session.commit()
+        """Remove a BAM file (attachment): record, then file.
 
-    @staticmethod
-    def _handle_upload_error(exception, path) -> None:
-        logger.warning(
-            f"Failed to create file '{path}': {str(exception)} - discarding file."
-        )
+        The record is deleted and committed first. If this fails the
+        file is kept, and is still referenced.
+
+        :param bam_file: BAM file instance
+        """
+        path = Path(self._get_bam_file_path(bam_file))
         try:
-            unlink(path)
-        except Exception as unlink_e:
-            logger.warning(f"Failed to delete '{path}': {str(unlink_e)}.")
-        raise exception
+            self._session.delete(bam_file)
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            raise
+        self.remove_files([path])
 
     def _get_bam_files_parent_dir(self) -> Path:
         return Path(self._data_path, self.BAM_DEST)
 
-    def _update_bam_file(self, bam_file, data_stream, max_size) -> None:
+    def _update_bam_file(
+        self,
+        bam_file: BamFile,
+        data_stream: IO[bytes],
+        max_size: Optional[int],
+    ) -> None:
         tmp_path = self._get_bam_file_tmp_path(bam_file)
         path = self._get_bam_file_path(bam_file)
         self._stream_to_file(data_stream, tmp_path, max_size)
@@ -820,18 +975,24 @@ class FileService:
             self._session.delete(bam_file)
             raise exc
 
-    def _get_bam_file_tmp_path(self, bam_file) -> str:
+    def _get_bam_file_tmp_path(self, bam_file: BamFile) -> str:
         return join(
             self._get_bam_files_parent_dir().as_posix(),
             f"tmp.{bam_file.storage_file_name}",
         )
 
-    def _get_bam_file_path(self, bam_file) -> str:
+    def _get_bam_file_path(self, bam_file: BamFile) -> str:
         return join(
             self._get_bam_files_parent_dir().as_posix(), bam_file.storage_file_name
         )
 
-    def _create_bam_file(self, dataset, name, data_stream, max_size) -> None:
+    def _create_bam_file(
+        self,
+        dataset: Dataset,
+        name: str,
+        data_stream: IO[bytes],
+        max_size: Optional[int],
+    ) -> None:
         bam_file = BamFile(
             dataset_id=dataset.id,
             original_file_name=name,
@@ -842,7 +1003,12 @@ class FileService:
         self._session.add(bam_file)
         self._session.commit()
 
-    def _get_bam_file_info(self, bam_file) -> dict[str, Any]:
+    def _get_dataset_bam_list(self, dataset: Dataset) -> list[BamFile]:
+        return self._session.scalars(
+            select(BamFile).where(BamFile.dataset_id == dataset.id)
+        ).all()
+
+    def _get_bam_file_info(self, bam_file: BamFile) -> dict[str, Any]:
         path = self._get_bam_file_path(bam_file)
         stat_info = stat(path)
         return {
@@ -850,6 +1016,19 @@ class FileService:
             "size_in_bytes": stat_info.st_size,
             "mtime_epoch": stat_info.st_mtime,
         }
+
+
+def _write_opener(path, flags, mode=DEFAULT_MODE):
+    """Open new files, with permissions independent of the process umask.
+
+    To be used as `open(path, "w", opener=_write_opener)`, or with
+    another mode: `opener=partial(_write_opener, mode=PRIVATE_MODE)`.
+    """
+    old_umask = umask(0o07)
+    try:
+        return os.open(path, flags, mode)
+    finally:
+        umask(old_umask)
 
 
 @cache

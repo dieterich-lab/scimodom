@@ -16,7 +16,7 @@ Data management
 ---------------
 
 This section presents a general explanation how projects are created and how datasets are associated with projects. It is assumed
-that the application is already up and running, see `Flask CLI Setup <https://dieterich-lab.github.io/scimodom/flask.html#setup>`_.
+that the application is already up and running, see `Flask CLI Initialization <https://dieterich-lab.github.io/scimodom/flask.html#initialization>`_.
 
 Consult the `Data Management <https://scimodom.dieterichlab.org/documentation/management>`_ section of the Documentation for examples.
 
@@ -28,11 +28,11 @@ created. The project is not immediately available; the request template must fir
 
 .. admonition:: For maintainers
 
-   Project templates can be created from a CSV file using the CLI command ``flask metadata``. The actual project creation and
+   Project templates can be created from a CSV file using the CLI command ``flask project create-template``. The actual project creation and
    user-project association are also handled by ``flask`` commands, see `Flask CLI Project and data management <https://dieterich-lab.github.io/scimodom/flask.html#project-and-data-management>`_ for details.
 
-Each project is assigned a **Sci-ModoM** identifier or **SMID**. This identifier is permanent. Once a project is created, you are associated
-with the newly created project, and you can see it under *User menu* > *Settings*. You are then allowed to upload dataset (bedRMod) and to attach BAM files to a dataset.
+Each project is assigned a **Sci-ModoM** identifier or **SMID**. This identifier is permanent. Once a project is created, a user is associated
+with the newly created project, and can see it under *User menu* > *Settings*. Users are then allowed to upload dataset (bedRMod) and to attach BAM files to a dataset.
 
 Project template
 """"""""""""""""
@@ -76,6 +76,11 @@ In the background, the following standard template is created:
 
 ``"external_sources": []`` and ``"date_published": null`` are allowed (no public sources). If there is at least one source, one of DOI or PMID must be defined, *i.e.* they cannot be both ``"doi": null`` and ``"pmid": null``. DOI format includes only the prefix and suffix, without the doi.org proxy server. ``"metadata"`` is a list of entries with at least one entry. All keys are required, ``"assembly_id"`` and ``"note"`` are optional. Each ``"metadata"`` entry provides information for a given dataset (bedRMod file). A single dataset may also require two or more entries for ``metadata`` *e.g.* if two or more modifications are given in the same bedRMod file.
 
+
+.. admonition:: For maintainers
+
+   The combinations of modification, organism, and technology given in ``metadata`` are the *selections* of the project: a dataset can only be
+   added to the project for one of these combinations (additional selections can be added using the CLI command ``flask project add-selection``).
 
 Dataset upload
 ^^^^^^^^^^^^^^
@@ -132,12 +137,12 @@ This section presents a general explanation how assemblies and annotations are h
 This is currently only valid for Ensembl releases. The current release and destinations for Ensembl services are defined in an Ensembl
 enumeration in `scimodom.utils.specs.enums.Ensembl <https://github.com/dieterich-lab/scimodom/blob/23e7d2bc872343517e981613d5f847a4cfa2292e/server/src/scimodom/utils/specs/enums.py>`_.
 
-Assemblies and annotations for the current version must be available, see `Flask CLI Setup <https://dieterich-lab.github.io/scimodom/flask.html#setup>`_.
+Assemblies and annotations for the current version must be available, see `Flask CLI Setup <https://dieterich-lab.github.io/scimodom/flask.html#assembly-and-annotation>`_.
 
 Assembly
 ^^^^^^^^
 
-Available assemblies for different organisms are grouped into an ``assembly_version``, which defines the assemblies used in **Sci-ModoM** (w/o patch number/minor release). This version is recorded in a table of the same name. Assemblies are *tagged* by version numbers, in case more than one is available per organism. The current ``assembly_version`` prevails. This ``assembly_version`` is implicitely *matched* with the Ensembl enumeration.
+Available assemblies for different organisms are grouped into an ``assembly_version``, which defines the assemblies used in **Sci-ModoM** (w/o patch number/minor release). This version is recorded in a table of the same name. Assemblies are *tagged* by version numbers, in case more than one is available per organism. The current ``assembly_version`` prevails. The Ensembl snapshot the assembly files were obtained from is recorded in the assembly manifest.
 
 How does it work?
 
@@ -157,7 +162,7 @@ How does it work?
 Annotation
 ^^^^^^^^^^
 
-Available annotations are grouped into an ``annotation_version``, which defines the annotations used in **Sci-ModoM**. This version is recorded in a table of the same name. Annotations are *tagged* by version numbers, in case more than one is available per organism. The current ``annotation_version`` prevails, and must implicitely *match* the current ``assembly_version``, although this is not forced into the database. Currently, the Ensembl annotation service checks that the annotation release matches that from the Ensembl enumeration, but this is not done at instantiation. A given Ensembl release is valid for all organisms.
+Available annotations are grouped into an ``annotation_version``, which defines the annotations used in **Sci-ModoM**. This version is recorded in a table of the same name. Annotations are *tagged* by version numbers, in case more than one is available per organism. The current ``annotation_version`` prevails. An annotation references the assembly it is in the coordinate system of, so that dependency is recorded in the database rather than left to the file system. The release is a property of the annotation: it is no longer checked against a global value, and nothing requires every organism to be on the same one.
 
 How does it work?
 
@@ -179,14 +184,15 @@ Database upgrade
   It is currently not possible to perform a database upgrade. A method implementation is described below.
 
 
-* Update the Ensembl emumeration prior to running the upgrade method.
+* Give the Ensembl release and archive to the upgrade method; they are no longer held in the Ensembl enumeration.
 * Update ``assembly_version``, ``assembly``, ``annotation_version``, and ``annotation``, or only the latter two tables if performing
   an annotation-only upgrade.
 * Update ``genomic_annotation`` and ``data_annotation``.
 
-For an annotation-only upgrade, the assembly information (``release.json`` and ``info.json``) will change, but the data
-files (``chrom.sizes``, FASTA and CHAIN files) should not. A general liftover is not necessary, but data records need to be re-annotated.
-Since the PK of ``genomic_annotation`` is ``gene_id``, before calling ``create_annotation``, ``data_annotation`` must be deleted, then
+For an annotation-only upgrade, neither the assembly manifest nor the assembly data files (``chrom.sizes``, FASTA and
+CHAIN files) change: the manifest records which Ensembl snapshot those files were obtained from, and they are not
+re-downloaded. Only the annotation files and the annotation records change. A general liftover is not necessary, but data records need to be re-annotated.
+Since the PK of ``genomic_annotation`` is ``gene_id``, before calling ``create_current_annotation``, ``data_annotation`` must be deleted, then
 the old ``annotation_id`` from ``GenomicAnnotation`` must be deleted *e.g.*
 
 .. code-block:: mysql
@@ -195,8 +201,8 @@ the old ``annotation_id`` from ``GenomicAnnotation`` must be deleted *e.g.*
     delete from genomic_annotation where annotation_id = 2;
 
 For a full upgrade, assemblies and data files need to be re-created. In addition to the above, all ``data`` records have to be re-added
-(lifted over and re-annotated). The "dependency" between assembly and annotation should be made explicit, and this should be better integrated
-with the database model.
+(lifted over and re-annotated). Which annotations belong to which assembly is now a foreign key, so the records to re-create can be
+identified from the database rather than inferred from the directory layout.
 
 
 .. _data_model:

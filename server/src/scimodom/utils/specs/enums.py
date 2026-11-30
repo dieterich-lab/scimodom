@@ -1,6 +1,5 @@
 from enum import Enum
 
-
 # Data and models
 
 
@@ -13,7 +12,9 @@ class UserState(Enum):
 
 class Strand(Enum):
     """Define strand for declarative model Data.
-    This is also used to define data-related DTOs."""
+
+    This is also used to define data-related DTOs.
+    """
 
     FORWARD = "+"
     REVERSE = "-"
@@ -60,18 +61,25 @@ class ImportLimits(Enum):
 
 
 class Ensembl(Enum):
-    """Define release and destination for Ensembl services."""
+    """Define the Ensembl URL layout.
 
-    RELEASE = 110
+    Members describe where Ensembl serves data and how its URLs are
+    built. They deliberately do not record which release or archive is
+    installed: that is a property of the installation, stated
+    when an assembly is created and recorded in its manifest.
+    """
+
     FTP = "https://ftp.ensembl.org/pub"
-    # http://rest.ensembl.org
-    REST = "http://jul2023.rest.ensembl.org"
-    ARCHIVE = "https://jul2023.archive.ensembl.org"
+    # the unarchived hosts are http://rest.ensembl.org and
+    # https://www.ensembl.org
+    REST = "http://{archive}.rest.ensembl.org".format
+    ARCHIVE = "https://{archive}.archive.ensembl.org".format
     DATA = "info/data"
     ASM = "info/assembly"
     # current_assembly_chain
-    ASM_MAPPING = f"release-{RELEASE}/assembly_chain"
-    FASTA = f"release-{RELEASE}/fasta"
+    ASM_MAPPING = "release-{release}/assembly_chain".format
+    FASTA = "release-{release}/fasta".format
+    ANNOTATION = "release-{release}/{fmt}".format
 
 
 class AnnotationSource(Enum):
@@ -80,6 +88,9 @@ class AnnotationSource(Enum):
 
 
 class AssemblyFileType(Enum):
+    MANIFEST = "manifest.json"
+    # superseded by MANIFEST: read by the migration command only,
+    # cf. "flask assembly migrate-manifest"
     INFO = "info.json"
     RELEASE = "release.json"
     CHROM = "chrom.sizes"
@@ -94,7 +105,12 @@ class AssemblyFileType(Enum):
 
     @classmethod
     def common(cls):
-        return cls.INFO, cls.RELEASE, cls.CHROM
+        return cls.MANIFEST, cls.CHROM
+
+    @classmethod
+    def legacy(cls):
+        """File types superseded by MANIFEST."""
+        return cls.INFO, cls.RELEASE
 
     @classmethod
     def fasta(cls):
@@ -121,7 +137,20 @@ class TargetsFileType(Enum):
 # Misc. e.g. charts
 
 
+class IndexCacheType(Enum):
+    """Caches of the index (main page), generated in the background.
+
+    The values are the names of the commands to update them
+    (``flask cache update-<value>``).
+    """
+
+    SUNBURST = "sunburst"
+    AGGREGATES = "aggregates"
+
+
 class SunburstChartType(Enum):
+    """Sunburst charts type for the index (main page)."""
+
     search = "search"
     browse = "browse"
 

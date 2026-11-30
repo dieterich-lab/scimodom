@@ -1,40 +1,50 @@
-import csv
+"""Provide a CLI for project administration."""
+
 import datetime
 
 import click
 from flask import Blueprint
 from sqlalchemy.exc import NoResultFound
 
-from scimodom.cli.utilities import (
-    add_assembly_to_template_if_none,
-    get_detection_id,
-    get_modomics_id,
-    trigger_sunburst_update,
+from scimodom.cli.helpers import (
+    CliResponseException,
+    audited,
+    confirm,
+    register_cli_errors,
+    trigger_cache_update,
 )
-from scimodom.database.models import Project
-from scimodom.services.assembly import AssemblyNotFoundError, get_assembly_service
-from scimodom.services.selection import get_selection_service
-from scimodom.services.dataset import get_dataset_service
-from scimodom.services.file import get_file_service
-from scimodom.services.permission import get_permission_service
+from scimodom.services.administration.deletion import (
+    ProjectDeletionError,
+    get_project_deletion_service,
+)
+from scimodom.services.administration.ingestion import (
+    ProjectRequestInfo,
+    ProjectTemplateError,
+    UserAssociationError,
+    get_project_ingestion_service,
+)
+from scimodom.services.assembly import AssemblyNotFoundError
+from scimodom.services.external import get_external_service
 from scimodom.services.project import get_project_service
-from scimodom.services.user import get_user_service, NoSuchUser
-from scimodom.utils.dtos.project import (
-    ProjectMetaDataDto,
-    ProjectOrganismDto,
-    ProjectSourceDto,
-    ProjectTemplate,
-)
-
+from scimodom.services.selection import get_selection_service
+from scimodom.services.user import NoSuchUser
+from scimodom.services.utilities import get_utilities_service
+from scimodom.utils.dtos.project import ProjectMetaDataDto, ProjectOrganismDto
 
 project_cli = Blueprint("project", __name__)
 
+EPILOG = "Consult https://dieterich-lab.github.io/scimodom/flask.html#project-and-data-management"
 
-@project_cli.cli.command(
-    "create-template",
-    epilog="Check docs at https://dieterich-lab.github.io/scimodom/flask.html.",
+
+@project_cli.cli.command("create-template", epilog=EPILOG)
+@register_cli_errors
+@click.option("--yes", is_flag=True, help="Confirm the action without prompting")
+@click.option("--traceback", is_flag=True, help="Show traceback")
+@click.argument(
+    "dataset_csv",
+    type=click.Path(exists=True),
+    help="CSV file with dataset metadata",
 )
-@click.argument("dataset_csv", type=click.Path(exists=True))
 @click.option("--title", type=click.STRING, required=True, help="Project title")
 @click.option("--summary", type=click.STRING, required=True, help="Project summary")
 @click.option("--surname", type=click.STRING, required=True, help="Surname")
@@ -50,7 +60,7 @@ project_cli = Blueprint("project", __name__)
     multiple=True,
     help=(
         "List of DOI(s). Repeat in the same order as PMID(s). "
-        "Use 'null' if there is a PMID w/o a DOI."
+        "Use 'null' if there is a PMID w/o a DOI"
     ),
 )
 @click.option(
@@ -59,24 +69,12 @@ project_cli = Blueprint("project", __name__)
     multiple=True,
     help=(
         "List of PMID(s). Repeat in the same order as DOI(s). "
-        "Use '0' if there is a DOI w/o a PMID."
+        "Use '0' if there is a DOI w/o a PMID"
     ),
 )
-@click.option(
-    "--use-mod-ids",
-    is_flag=True,
-    show_default=True,
-    default=False,
-    help="Do not infer modification IDs, use IDs given in DATASET_CSV.",
-)
-@click.option(
-    "--use-method-ids",
-    is_flag=True,
-    show_default=True,
-    default=False,
-    help="Do not infer method IDs, use IDs given in DATASET_CSV.",
-)
 def create_project_template(
+    yes: bool,
+    traceback: bool,
     dataset_csv: str,
     title: str,
     summary: str,
@@ -87,214 +85,255 @@ def create_project_template(
     published: datetime.date,
     doi: list[str],
     pmid: list[int],
-    use_mod_ids: bool,
-    use_method_ids: bool,
 ):
     """Create a new project template from a list of datasets.
 
     \b
-    DATASET_CSV is the path to a CSV file containing
-    row-wise dataset metadata with the following header:
-      - file: File name (bedRMod).
-      - title: Dataset title.
-      - rna_type: Valid RNA type.
-      - modification: Valid MODOMICS short name or ID. If a dataset has
+    The CSV file must contain row-wise metadata with the following header:
+      - file: File name (bedRMod)
+      - title: Dataset title
+      - rna_type: Must reference a valid RNA type
+      - modification: Must reference a MODOMICS short name. If a dataset has
         more than 1 modification, repeat the row for this dataset and
-        change the modification short name or ID. If name is given, ID
-        will be inferred, else use [use-mod-ids].
-      - taxa_id: Valid taxa ID.
-      - cto: Cell/tissue description.
-      - assembly: Valid assembly name.
-      - technology: Detection technology name (tech).
-      - method: Detection method name (meth) or ID. If name is given,
-        ID will be inferred, else use [use-method-ids].
-      - [note]: If note is present, file and title are ignored (optional).
-      - [assembly_id]: If not present, this will be inferred (optional).
+        change the modification short name
+      - taxa_id: Must reference a valid NCBI taxon
+      - cto: Must reference a valid cell, tissue or organ (cto)
+      - assembly: Must reference a valid assembly name
+      - technology: Must reference a valid detection technology (tech)
+      - method: Must reference a valid detection method (meth)
+      - [note]: If not present, file and title are used to create note (optional)
+      - [assembly_id]: If not present, this will be inferred (optional)
     Any other column will be ignored.
     """
-    click.secho(
-        f"Creating a new project request template from '{dataset_csv}'...",
-        fg="green",
-    )
-    click.secho("Continue [y/n]?", fg="green")
-    c = click.getchar()
-    if c not in ["y", "Y"]:
-        click.secho("Aborted!", fg="yellow")
-        return
+    ingestion_service = get_project_ingestion_service()
 
     try:
-        uuid = _create_project_template(
+        template = ingestion_service.build_template(
             dataset_csv,
-            title,
-            summary,
-            surname,
-            forename,
-            institution,
-            email,
-            published,
-            doi,
-            pmid,
-            use_mod_ids,
-            use_method_ids,
+            ProjectRequestInfo(
+                title=title,
+                summary=summary,
+                surname=surname,
+                forename=forename,
+                institution=institution,
+                email=email,
+                published=published,
+                doi=tuple(doi),
+                pmid=tuple(pmid),
+            ),
         )
-        click.secho(
-            f"   ... created request with ID: '{uuid}'.",
-            fg="green",
-        )
-    except KeyError as exc:
-        click.secho(
-            f"Failed to create template (malformed DATASET_CSV). Missing header {exc}.",
-            fg="red",
-        )
-        raise click.Abort()
-    except ValueError as exc:
-        click.secho(
-            f"Failed to create template (DATASET_CSV has unexpected values). {exc}.",
-            fg="red",
-        )
-        raise click.Abort()
-    except Exception as exc:  # OSError, ValidationError
-        click.secho(
-            f"Failed to create template. {exc}.",
-            fg="red",
-        )
-        raise click.Abort()
+    except ProjectTemplateError as exc:
+        raise CliResponseException(f"Failed to create template. {exc}") from exc
+
+    click.secho(
+        f"Creating a new project request template from '{dataset_csv}' "
+        f"({len(template.metadata)} metadata entries)...",
+        fg="yellow",
+    )
+    confirm("Continue?", skip=yes)
+
+    try:
+        uuid = ingestion_service.save_request(template)
+    except Exception as exc:  # OSError
+        raise CliResponseException(f"Failed to create template. {exc}") from exc
+    click.secho(f"   ... created request with ID: '{uuid}'.", fg="green")
 
 
-@project_cli.cli.command(
-    "add", epilog="Check docs at https://dieterich-lab.github.io/scimodom/flask.html."
-)
-@click.argument("request_uuid", type=click.STRING)
+@project_cli.cli.command("add", epilog=EPILOG)
+@register_cli_errors
+@audited("project.add")
+@click.option("--yes", is_flag=True, help="Confirm the action without prompting")
+@click.option("--traceback", is_flag=True, help="Show traceback")
+@click.argument("request_uuid", type=click.STRING, help="UUID of a project request")
 @click.option(
     "--add-user",
     is_flag=True,
     show_default=True,
     default=False,
-    help="Add user to project. User must exists.",
+    help="Add an existing user to the project",
 )
-def add_project(request_uuid: str, add_user: bool):
-    """Add a new project to the database.
-
-    REQUEST_UUID is the UUID of a project request.
-    """
-    file_service = get_file_service()
-    project_service = get_project_service()
-    assembly_service = get_assembly_service()
+def add_project(yes: bool, traceback: bool, request_uuid: str, add_user: bool):
+    """Add a new project to the database."""
+    ingestion_service = get_project_ingestion_service()
 
     try:
-        with file_service.open_project_request_file(request_uuid) as fh:
-            project_template_raw = fh.read()
-        project_template = ProjectTemplate.model_validate_json(project_template_raw)
-    except Exception as exc:  # OSError, ValidationError
-        click.secho(f"Failed to read template. {exc}.", fg="red")
-        raise click.Abort()
+        template = ingestion_service.load_template(request_uuid)
+    except ProjectTemplateError as exc:
+        raise CliResponseException(str(exc)) from exc
+    except AssemblyNotFoundError as exc:
+        raise CliResponseException(f"Failed to update template. {exc}") from exc
 
-    for metadata in project_template.metadata:
-        try:
-            add_assembly_to_template_if_none(metadata.organism, assembly_service)
-        except AssemblyNotFoundError:
-            click.secho(
-                (
-                    f"Failed to update template. No such assembly '{metadata.organism.assembly_name}'"
-                    f" for organism '{metadata.organism.taxa_id}'"
-                ),
-                fg="red",
-            )
-            raise click.Abort()
-
-    click.secho(f"Adding project {project_template.title}...", fg="green")
-    click.secho("Continue [y/n]?", fg="green")
-    c = click.getchar()
-    if c not in ["y", "Y"]:
-        click.secho("Aborted!", fg="yellow")
-        return
+    click.secho(f"Adding project {template.title}...", fg="yellow")
+    confirm("Continue?", skip=yes)
 
     try:
-        smid = project_service.create_project(project_template, request_uuid)
-        click.secho(
-            f"   ... created project with SMID: '{smid}'.",
-            fg="green",
+        result = ingestion_service.create_project(
+            template, request_uuid, add_user=add_user
         )
+    except UserAssociationError as exc:
+        click.secho(f"   ... created project with SMID '{exc.project_id}'.", fg="green")
+        raise CliResponseException(str(exc)) from exc
     except Exception as exc:
+        raise CliResponseException(f"Failed to create project. {exc}") from exc
+
+    click.secho(f"   ... created project with SMID '{result.project_id}'.", fg="green")
+    if result.user_added is True:
         click.secho(
-            f"Failed to create project. {exc}.",
-            fg="red",
+            f"   ... added user '{template.contact_email}' to the project.", fg="green"
         )
-        raise click.Abort()
-
-    if add_user:
-        username = project_template.contact_email
+    elif result.user_added is False:
         click.secho(
-            f"Adding user '{username}' to project '{smid}' if new...",
-            fg="green",
+            f"No such user '{template.contact_email}'. No user was added.",
+            fg="yellow",
         )
-        try:
-            _add_user_to_project(username, smid)
-            click.secho("   ... done.", fg="green")
-        except NoSuchUser:
-            click.secho("No such user. Nothing will be done.", fg="red")
-            return
-        except Exception as exc:
-            click.secho(
-                f"Failed to add user. {exc}.",
-                fg="red",
-            )
-            raise click.Abort()
 
 
-@project_cli.cli.command(
-    "add-user",
-    epilog="Check docs at https://dieterich-lab.github.io/scimodom/flask.html.",
+@project_cli.cli.command("add-user", epilog=EPILOG)
+@register_cli_errors
+@audited("project.add-user")
+@click.option("--yes", is_flag=True, help="Confirm the action without prompting")
+@click.option("--traceback", is_flag=True, help="Show traceback")
+@click.argument("username", type=click.STRING, help="Exiting user (email)")
+@click.argument(
+    "smid",
+    type=click.STRING,
+    help="An existing project ID to which this user is to be associated",
 )
-@click.argument("username", type=click.STRING)
-@click.argument("smid", type=click.STRING)
-def add_user(username: str, smid: str):
-    """Force add a user to a project. User must exists.
-
-    \b
-    USERNAME is the user email.
-    SMID is the project ID to which this user is to be associated.
-    """
+def add_user(yes: bool, traceback: bool, username: str, smid: str):
+    """Force add a user to a project."""
     click.secho(
         f"Adding user '{username}' to project '{smid}'. If exists, nothing is done...",
-        fg="green",
+        fg="yellow",
     )
-    click.secho("Continue [y/n]?", fg="green")
-    c = click.getchar()
-    if c not in ["y", "Y"]:
-        click.secho("Aborted!", fg="yellow")
-        return
+    confirm("Continue?", skip=yes)
 
     try:
-        _add_user_to_project(username, smid)
-        click.secho("   ... done.", fg="green")
-    except NoResultFound:
-        click.secho(
-            f"Failed to add user. No such SMID '{smid}'.",
-            fg="red",
-        )
-        raise click.Abort()
+        get_project_ingestion_service().add_user_to_project(username, smid)
+    except NoResultFound as exc:
+        raise CliResponseException(
+            f"Failed to add user. No such SMID '{smid}'."
+        ) from exc
     except NoSuchUser as exc:
-        click.secho(f"Cannot add user. {exc}.", fg="red")
-        raise click.Abort()
+        raise CliResponseException(f"Cannot add user. {exc}") from exc
     except Exception as exc:
-        click.secho(
-            f"Failed to add user. {exc}.",
-            fg="red",
-        )
-        raise click.Abort()
+        raise CliResponseException(f"Failed to add user. {exc}") from exc
+    click.secho("   ... done.", fg="green")
 
 
-@project_cli.cli.command(
-    "delete",
-    epilog="Check docs at https://dieterich-lab.github.io/scimodom/flask.html.",
+@project_cli.cli.command("add-selection", epilog=EPILOG)
+@register_cli_errors
+@audited("project.add-selection")
+@click.option("--yes", is_flag=True, help="Confirm the action without prompting")
+@click.option("--traceback", is_flag=True, help="Show traceback")
+@click.option(
+    "--rna-type",
+    required=True,
+    type=click.STRING,
+    help="Must reference an existing RNA type record",
+)
+@click.option(
+    "--modification",
+    required=True,
+    type=click.STRING,
+    help="Must reference a MODOMICS short name",
+)
+@click.option(
+    "--taxid",
+    required=True,
+    type=click.INT,
+    help="Must reference a valid NCBI taxon",
+)
+@click.option(
+    "--cto",
+    required=True,
+    type=click.STRING,
+    help="Cell, tissue or organ. Use quote",
+)
+@click.option(
+    "--method",
+    required=True,
+    type=click.STRING,
+    help="Must reference a valid detection method. Use quote",
+)
+@click.option(
+    "--technology",
+    required=True,
+    type=click.STRING,
+    help="Detection technology. Use quote",
 )
 @click.argument("smid", type=click.STRING)
-def delete_project(smid: str):
+def add_selection(
+    yes: bool,
+    traceback: bool,
+    rna_type: str,
+    modification: str,
+    taxid: int,
+    cto: str,
+    method: str,
+    technology: str,
+    smid: str,
+):
+    """Add a selection to the project SMID.
+
+    A selection is a combination of modification, organism, and
+    technology. Datasets can only be added to a project for the
+    selections of this project, i.e. those from its template and
+    those added with this command. If the selection exists,
+    nothing is done.
+    """
+    selection_service = get_selection_service()
+    utilities_service = get_utilities_service()
+
+    try:
+        get_project_service().get_by_id(smid)
+    except NoResultFound as exc:
+        raise CliResponseException(
+            f"Failed to add selection. No such SMID '{smid}'."
+        ) from exc
+
+    try:
+        organism = ProjectOrganismDto(
+            taxa_id=taxid,
+            cto=cto,
+            assembly_name="assembly",  # required, but unused here
+        )
+        metadata = ProjectMetaDataDto(
+            rna=rna_type,
+            modomics_id=utilities_service.get_modomics_id_by_short_name(modification),
+            tech=technology,
+            method_id=utilities_service.get_method_id_by_name(method),
+            organism=organism,
+            note=None,
+        )
+    except Exception as exc:  # NoResultFound, ValidationError
+        raise CliResponseException(
+            f"Failed to add selection (invalid input value). {exc}"
+        ) from exc
+
+    click.secho(
+        f"Adding selection ({modification}, {cto}, {technology}) "
+        f"to project '{smid}'. If exists, nothing is done...",
+        fg="yellow",
+    )
+    confirm("Continue?", skip=yes)
+
+    try:
+        selection_service.add_project_selections(smid, [metadata])
+    except Exception as exc:
+        raise CliResponseException(f"Failed to add selection. {exc}") from exc
+    click.secho("   ... done.", fg="green")
+
+
+@project_cli.cli.command("delete", epilog=EPILOG)
+@register_cli_errors
+@audited("project.delete")
+@click.option("--yes", is_flag=True, help="Confirm the action without prompting")
+@click.option("--traceback", is_flag=True, help="Show traceback")
+@click.argument("smid", type=click.STRING, help="Sci-ModoM project ID")
+def delete_project(yes: bool, traceback: bool, smid: str):
     """Delete a project and all associated data.
 
     \b
-    SMID is the Sci-ModoM project ID.
     Delete from the following tables:
     - selection (per dataset, if only associated with this project)
     - data_annotation
@@ -303,6 +342,7 @@ def delete_project(smid: str):
     - bam_file
     - dataset
     - project_source
+    - project_selection
     - user_project_association
     - project
     - project_contact
@@ -311,154 +351,42 @@ def delete_project(smid: str):
     to this project are deleted from the file system.
     The project template metadata is deleted from the file system.
     """
-    project_service = get_project_service()
+    deletion_service = get_project_deletion_service()
     try:
-        project = project_service.get_by_id(smid)
-    except NoResultFound:
-        click.secho(f"No such project '{smid}'.", fg="red")
-        raise click.Abort()
+        plan = deletion_service.plan(smid)
+    except NoResultFound as exc:
+        raise CliResponseException(f"Project '{smid}' not found.") from exc
 
     click.secho(
         (
-            f"Deleting '{project.id}' with title '{project.title}' "
+            f"Deleting '{plan.project_id}' with title '{plan.title}' "
             "including data associated with the following datasets: "
         ),
+        fg="yellow",
+    )
+    for dataset in plan.datasets:
+        click.secho(
+            f"Dataset '{dataset.id}' with title '{dataset.title}'...", fg="yellow"
+        )
+    confirm("Continue?", skip=yes)
+
+    try:
+        result = deletion_service.execute(plan)
+    except ProjectDeletionError as exc:
+        # what was deleted stays deleted, update the caches accordingly
+        if exc.deleted_dataset_ids:
+            trigger_cache_update(get_external_service())
+        raise CliResponseException(
+            f"Failed to delete project '{plan.project_id}'. {exc} "
+            "Run the command again to resume."
+        ) from exc
+    except Exception as exc:
+        raise CliResponseException(
+            f"Failed to delete project '{plan.project_id}'. {exc}"
+        ) from exc
+
+    click.secho(
+        f"   ... deleted project and {len(result.deleted_dataset_ids)} dataset(s).",
         fg="green",
     )
-    for dataset in project.datasets:
-        click.secho(
-            f"Dataset '{dataset.id}' with title '{dataset.title}'...", fg="green"
-        )
-
-    click.secho("Continue [y/n]?", fg="green")
-    c = click.getchar()
-    if c not in ["y", "Y"]:
-        click.secho("Aborted!", fg="yellow")
-        return
-
-    try:
-        _remove_datasets_and_selections(project)
-        project_service.delete_project(project)
-        click.secho("   ... deleted project", fg="green")
-    except Exception as exc:
-        click.secho(f"Failed to delete project '{project.id}'. {exc}", fg="red")
-        raise click.Abort()
-
-    try:
-        click.secho("Triggering charts update in the background ...", fg="green")
-        trigger_sunburst_update()
-        click.secho("   ... done.", fg="green")
-    except Exception as exc:
-        click.secho(
-            f"Failed to update charts. {exc}.",
-            fg="red",
-        )
-        raise click.Abort()
-
-
-def _create_project_template(
-    dataset_csv: str,
-    title: str,
-    summary: str,
-    surname: str,
-    forename: str,
-    institution: str,
-    email: str,
-    published: datetime.date,
-    doi: list[str],
-    pmid: list[int],
-    use_mod_ids: bool,
-    use_method_ids: bool,
-) -> str:
-    project_service = get_project_service()
-
-    metadata_list = []
-    with open(dataset_csv, "r", newline="") as fh:
-        reader = csv.DictReader(fh)
-        rows = [
-            {
-                k.strip(): (v.strip() if isinstance(v, str) else v)
-                for k, v in row.items()
-            }
-            for row in reader
-        ]
-        for row in rows:
-            organism = ProjectOrganismDto(
-                taxa_id=row["taxa_id"],
-                cto=row["cto"],
-                assembly_name=row["assembly"],
-                assembly_id=row["assembly_id"] if "assembly_id" in row else None,
-            )
-            metadata = ProjectMetaDataDto(
-                rna=row["rna_type"],
-                modomics_id=(
-                    row["modification"]
-                    if use_mod_ids
-                    else get_modomics_id(row["modification"])
-                ),
-                tech=row["technology"],
-                method_id=(
-                    row["method"] if use_method_ids else get_detection_id(row["method"])
-                ),
-                organism=organism,
-                note=(
-                    row["note"]
-                    if "note" in row
-                    else f'file={row["file"]}, title={row["title"]}'
-                ),
-            )
-            metadata_list.append(metadata)
-
-    sources = []
-    for dv, pv in zip(doi, pmid):
-        if dv == "null":
-            dv_dto = None
-        else:
-            dv_dto = dv
-        if pv == 0:
-            pv_dto = None
-        else:
-            pv_dto = pv
-        source = ProjectSourceDto(doi=dv_dto, pmid=pv_dto)
-        sources.append(source)
-
-    project_template = ProjectTemplate(
-        title=title,
-        summary=summary,
-        contact_name=f"{surname}, {forename}",
-        contact_institution=institution,
-        contact_email=email,
-        date_published=published,
-        external_sources=sources,
-        metadata=metadata_list,
-    )
-    return project_service.create_project_request(project_template)
-
-
-def _add_user_to_project(username: str, smid: str):
-    project_service = get_project_service()
-    user_service = get_user_service()
-    permission_service = get_permission_service()
-
-    project_service.get_by_id(smid)
-    user = user_service.get_user_by_email(username)
-    permission_service.insert_into_user_project_association(user, smid)
-
-
-def _remove_datasets_and_selections(project: Project):
-    selection_service = get_selection_service()
-    dataset_service = get_dataset_service()
-    datasets = project.datasets
-    dataset_list = [dataset.id for dataset in datasets]
-    for dataset in datasets:
-        try:
-            selection_service.delete_selections_by_dataset(dataset)
-            dataset_service.delete_dataset(dataset)
-            dataset_list.remove(dataset.id)
-        except Exception as exc:
-            msg = (
-                f"Failure in handling Dataset '{dataset.id}'. "
-                f"Datasets '{','.join(dataset_list)}' were not deleted."
-            )
-            exc.add_note(msg)
-            raise
+    trigger_cache_update(get_external_service())

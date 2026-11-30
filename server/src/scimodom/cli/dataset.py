@@ -1,51 +1,71 @@
-from collections import defaultdict
-from pathlib import Path
-import re
+"""Provide a CLI for dataset ingestion."""
 
 import click
 from flask import Blueprint
-from sqlalchemy import select
 
-from scimodom.database.database import get_session
-from scimodom.database.models import (
-    DetectionTechnology,
-    Organism,
-    Modification,
+from scimodom.database.models import Dataset
+from scimodom.services.administration.ingestion import (
+    ProjectTemplateError,
+    get_project_ingestion_service,
 )
-from scimodom.cli.utilities import (
-    add_assembly_to_template_if_none,
-    validate_dataset_title,
-    trigger_sunburst_update,
-)
-
-from scimodom.services.assembly import AssemblyNotFoundError, get_assembly_service
+from scimodom.services.annotation import AnnotationService
+from scimodom.services.assembly import AssemblyNotFoundError
 from scimodom.services.dataset import get_dataset_service
-from scimodom.services.file import get_file_service
-from scimodom.services.project import get_project_service
-from scimodom.utils.dtos.project import (
-    ProjectMetaDataDto,
-    ProjectTemplate,
+from scimodom.services.external import get_external_service
+
+from scimodom.cli.helpers import (
+    audited,
+    CliResponseException,
+    register_cli_errors,
+    confirm,
+    trigger_cache_update,
 )
-from scimodom.utils.specs.enums import AnnotationSource
 
 dataset_cli = Blueprint("dataset", __name__)
 
+EPILOG = "Consult https://dieterich-lab.github.io/scimodom/flask.html#project-and-data-management"
 
-@dataset_cli.cli.command(
-    "add",
-    epilog="Check docs at https://dieterich-lab.github.io/scimodom/flask.html.",
+
+def validate_dataset_title(ctx, param, value):
+    """Validate parameter (str) length."""
+    if len(value) > Dataset.title.type.length:
+        raise click.BadParameter("Title cannot be longer than 255 characters.")
+    return value
+
+
+@dataset_cli.cli.command("add", epilog=EPILOG)
+@register_cli_errors
+@audited("dataset.add")
+@click.option("--yes", is_flag=True, help="Confirm the action without prompting")
+@click.option("--traceback", is_flag=True, help="Show traceback")
+@click.argument(
+    "smid",
+    type=click.STRING,
+    help=(
+        "Must reference an existing Sci-ModoM project ID. "
+        "The dataset will be added to this project"
+    ),
 )
-@click.argument("filename", type=click.Path(exists=True))
-@click.argument("smid", type=click.STRING)
-@click.argument("title", type=click.UNPROCESSED, callback=validate_dataset_title)
-@click.option(
-    "--assembly-id", required=True, type=click.INT, help="Assembly ID (from database)."
+@click.argument(
+    "title",
+    type=click.UNPROCESSED,
+    callback=validate_dataset_title,
+    help="Dataset title. Use quote",
+)
+@click.argument(
+    "filename", type=click.Path(exists=True), help="bedRMod (EU-formatted) file"
 )
 @click.option(
-    "--annotation",
+    "--assembly-id",
     required=True,
-    type=click.Choice(["ensembl", "gtrnadb"], case_sensitive=False),
-    help="Annotation source.",
+    type=click.INT,
+    help="Must reference an existing assembly ID",
+)
+@click.option(
+    "--rna-type",
+    required=True,
+    type=click.STRING,
+    help="Must reference an existing RNA type record",
 )
 @click.option(
     "-m",
@@ -54,7 +74,9 @@ dataset_cli = Blueprint("dataset", __name__)
     multiple=True,
     required=True,
     type=click.INT,
-    help=("Modification ID(s) (from database). Repeat to pass multiple selection IDs."),
+    help=(
+        "Must reference existing modification ID(s). Repeat to pass multiple selection IDs"
+    ),
 )
 @click.option(
     "-o",
@@ -62,7 +84,7 @@ dataset_cli = Blueprint("dataset", __name__)
     default=None,
     required=True,
     type=click.INT,
-    help="Organism ID (from database).",
+    help="Must reference an existing organism ID",
 )
 @click.option(
     "-t",
@@ -70,14 +92,14 @@ dataset_cli = Blueprint("dataset", __name__)
     default=None,
     required=True,
     type=click.INT,
-    help="Technology ID (from database).",
+    help="Must reference an existing technology ID",
 )
 @click.option(
     "--dry-run",
     is_flag=True,
     show_default=True,
     default=False,
-    help="Validate import. No database change. Overrides [--eufid].",
+    help="Validate import (no change)",
 )
 @click.option(
     "--eufid",
@@ -85,49 +107,63 @@ dataset_cli = Blueprint("dataset", __name__)
     required=False,
     type=click.STRING,
     help=(
-        "Update data and data annotation records for existing dataset "
-        "with the supplied EUFID instead of creating a new one."
+        "Replace data and annotation records for the supplied EUFID. "
+        "Only the records change; organism, technology, modifications "
+        "and stored dataset metadata must be identical to the existing "
+        "dataset. Use with --dry-run to validate the update."
     ),
 )
 def add_dataset(
-    filename: str,
+    yes: bool,
+    traceback: bool,
     smid: str,
     title: str,
+    filename: str,
     assembly_id: int,
-    annotation: str,
+    rna_type: str,
     modification_ids: tuple[int],
     organism_id: int,
     technology_id: int,
     dry_run: bool,
     eufid: str | None,
-) -> None:
+):
     """Add a new dataset or update records for an existing dataset.
 
-    \b
-    FILENAME is the path to the bedRMod (EU-formatted) file.
-    SMID is the project ID to which this dataset is to be added.
-    TITLE is the title of this dataset. String must be quoted.
+    An update (--eufid) replaces all records of the dataset; its metadata
+    and modifications cannot be changed.
     """
     dataset_service = get_dataset_service()
 
-    colour = "green"
-    msg = f"Adding dataset '{title}' to project with SMID '{smid}'... "
-    succes_msg = "created"
-    if dry_run:
-        msg = f"DRY RUN: {msg}"
-        colour = "cyan"
-    elif eufid is not None:
-        msg = f"Updating data records for dataset '{eufid}'..."
-        succes_msg = "updated"
-    click.secho(msg, fg=colour)
-    click.secho("Continue [y/n]?", fg=colour)
-    c = click.getchar()
-    if c not in ["y", "Y"]:
-        click.secho("Aborted!", fg="yellow")
-        return
+    colour = "cyan" if dry_run else "green"
+    prefix = "DRY RUN - " if dry_run else ""
+    msg = (
+        f"Updating records for dataset '{eufid}'..."
+        if eufid
+        else f"Adding dataset '{title}' to project '{smid}'... "
+    )
+    completed_action = (
+        "validated update for dataset"
+        if dry_run and eufid
+        else (
+            "validated dataset"
+            if dry_run
+            else ("updated dataset" if eufid else "created dataset")
+        )
+    )
+    failed_action = (
+        "validate dataset update"
+        if dry_run and eufid
+        else (
+            "validate dataset"
+            if dry_run
+            else ("update dataset" if eufid else "create dataset")
+        )
+    )
+    click.secho(f"{prefix}{msg}", fg=colour)
+    confirm("Continue?", skip=yes)
 
     try:
-        annotation_source = AnnotationSource(annotation)
+        annotation_source = AnnotationService.get_annotation_source(rna_type)
         with open(filename) as fp:
             eufid = dataset_service.import_dataset(
                 fp,
@@ -143,204 +179,130 @@ def add_dataset(
                 dataset_id=eufid,
             )
         click.secho(
-            f"   ... {succes_msg} dataset with EUFID: '{eufid}'.",
+            f"   ... {completed_action} with EUFID '{eufid}'.",
             fg=colour,
         )
     except Exception as exc:
-        click.secho(
-            f"Failed to create or update dataset. {exc}.",
-            fg="red",
-        )
-        raise click.Abort()
+        raise CliResponseException(
+            f"Failed to {failed_action}. {exc}",
+        ) from exc
 
     if not dry_run:
-        try:
-            click.secho("Triggering charts update in the background ...", fg="green")
-            trigger_sunburst_update()
-            click.secho("   ... done!", fg="green")
-        except Exception as exc:
-            click.secho(
-                f"Failed to update charts. {exc}.",
-                fg="red",
-            )
-            raise click.Abort()
+        trigger_cache_update(get_external_service())
 
 
-@dataset_cli.cli.command(
-    "batch", epilog="Check docs at https://dieterich-lab.github.io/scimodom/flask.html."
+@dataset_cli.cli.command("batch", epilog=EPILOG)
+@register_cli_errors
+@audited("dataset.batch")
+@click.option("--yes", is_flag=True, help="Confirm the action without prompting")
+@click.option("--traceback", is_flag=True, help="Show traceback")
+@click.argument(
+    "request-uuid",
+    type=click.STRING,
+    help=(
+        "The name (w/o extension) of a project template, "
+        "presumably obtained by running `flask project create-template`"
+    ),
 )
-@click.argument("input_directory", type=click.Path(exists=True))
-@click.argument("request_uuid", type=click.STRING)
+@click.argument(
+    "input-directory",
+    type=click.Path(exists=True, file_okay=False, resolve_path=True),
+    help="Directory with bedRMod (EU-formatted) files",
+)
 @click.option(
-    "--annotation",
-    required=True,
-    type=click.Choice(["ensembl", "gtrnadb"], case_sensitive=False),
-    help="Annotation source.",
+    "--dry-run",
+    is_flag=True,
+    show_default=True,
+    default=False,
+    help="Validate import (no change)",
 )
-def add_dataset_in_batch(input_directory: str, request_uuid: str, annotation: str):
-    """Add one project and all its datasets in batch w/o confirmation.
+def add_dataset_in_batch(
+    yes: bool,
+    traceback: bool,
+    request_uuid: str,
+    input_directory: str,
+    dry_run: bool,
+):
+    """Add one project and all its datasets in batch.
 
-    All dataset files must be under INPUT_DIRECTORY, and
-    must have the same annotation source. Providing files
-    with different sources may not result in failure, but
-    will lead to spurious database records.
+    All dataset files must be under INPUT_DIRECTORY.
+    The RNA type (and thus the annotation source) of a dataset is
+    taken from the metadata template, and must be the same for all
+    modifications of a dataset. The files are assumed to be
+    consistent with the template: a dataset whose records do not
+    match is rejected at import.
 
     The "note" from the metadata template must contain the
     dataset file name and title as follows:
-    'file=filename.bedrmod, title=title'.
+    'file=filename.bedrmod, title=title'. Metadata entries
+    with the same file name are modifications of the same
+    dataset, and must otherwise be identical.
 
-    There is no [--dry-run] option.
-    This method cannot be used to update records for existing datasets.
-
-    \b
-    INPUT_DIRECTORY is the path to bedRMod (EU-formatted) files.
-    REQUEST_UUID is the name (w/o extension) of a project
-    template, presumably obtained by running "flask project create-template".
+    NOTE: This method cannot be used to update records for
+    existing datasets, see `dataset add`.
     """
-    annotation_source = AnnotationSource(annotation)
-    assembly_service = get_assembly_service()
-    project_service = get_project_service()
-    dataset_service = get_dataset_service()
-
-    click.secho(f"Adding project and datasets for {request_uuid} ...", fg="green")
+    ingestion_service = get_project_ingestion_service()
 
     try:
-        filename_modification_association = defaultdict(list)
-        project_template = _validate_input(request_uuid)
-        for metadata in project_template.metadata:
-            add_assembly_to_template_if_none(metadata.organism, assembly_service)
-            filename, title = _get_filename_and_title(metadata)
-            filename_modification_association[filename].append(
-                (metadata.rna, metadata.modomics_id)
-            )
-    except AssemblyNotFoundError:
-        click.secho(
-            (
-                f"Failed to update template. No such assembly '{metadata.organism.assembly_name}'"
-                f" for organism '{metadata.organism.taxa_id}'"
-            ),
-            fg="red",
+        plan = ingestion_service.plan_batch_import(
+            input_directory,
+            request_uuid,
         )
-        raise click.Abort()
-    except Exception as exc:
+    except AssemblyNotFoundError as exc:
+        raise CliResponseException(f"Failed to update template. {exc}") from exc
+    except ProjectTemplateError as exc:
+        raise CliResponseException(f"Failed to validate request. {exc}") from exc
+
+    colour = "cyan" if dry_run else "yellow"
+    prefix = "DRY RUN - " if dry_run else ""
+    click.secho(
+        f"{prefix}Adding project '{plan.template.title}' and "
+        f"{len(plan.datasets)} dataset(s) for {request_uuid}: ",
+        fg=colour,
+    )
+    for dataset in plan.datasets:
         click.secho(
-            f"Failed to validate project request. {exc}.",
-            fg="red",
+            f"  {dataset.filename}: '{dataset.title}' "
+            f"({len(dataset.modifications)} modification(s))",
+            fg=colour,
         )
-        raise click.Abort()
+    if dry_run:
+        return
+    confirm("Continue?", skip=yes)
 
     try:
-        smid = project_service.create_project(project_template, request_uuid)
-        click.secho(
-            f"   ... created project with SMID: '{smid}'...",
-            fg="green",
-        )
+        result = ingestion_service.create_project(plan.template, request_uuid)
     except Exception as exc:
-        click.secho(
-            f"Failed to create project. {exc}.",
-            fg="red",
-        )
-        raise click.Abort()
+        raise CliResponseException(f"Failed to create project. {exc}") from exc
 
-    visited = set()
-    for metadata in project_template.metadata:
-        filename, title = _get_filename_and_title(metadata)
-        file_path = Path(input_directory, filename)
-        if filename in visited:
-            continue
-        visited.add(filename)
-        modification_ids = _get_modification_ids(
-            filename_modification_association[filename]
-        )
-        organism_id = _get_organism_id(metadata.organism)
-        technology_id = _get_technology_id(metadata)
-        try:
-            with open(file_path) as fp:
-                eufid = dataset_service.import_dataset(
-                    fp,
-                    source=file_path.as_posix(),
-                    project_id=smid,
-                    title=title,
-                    assembly_id=metadata.organism.assembly_id,
-                    modification_ids=modification_ids,
-                    organism_id=organism_id,
-                    technology_id=technology_id,
-                    annotation_source=annotation_source,
-                )
+    click.secho(
+        f"   ... created project with SMID '{result.project_id}'.",
+        fg="green",
+    )
+
+    failed = []
+    for outcome in ingestion_service.import_batch_datasets(plan, result.project_id):
+        if outcome.is_imported:
             click.secho(
-                f"   ... created dataset with EUFID: '{eufid}'...",
+                f"   ... created dataset with EUFID '{outcome.dataset_id}' "
+                f"({outcome.dataset.filename}).",
                 fg="green",
             )
-        except Exception as exc:
+        else:
+            failed.append(outcome)
             click.secho(
-                f"Failed to create dataset. {exc}... Skipping!",
+                f"Failed to create dataset '{outcome.dataset.filename}'. "
+                f"{outcome.error}... Skipping!",
                 fg="red",
             )
-            continue
-    click.secho("   ... done.", fg="green")
+    imported = len(plan.datasets) - len(failed)
+    click.secho(f"   ... done ({imported}/{len(plan.datasets)} datasets).", fg="green")
 
-    try:
-        click.secho("Triggering charts update in the background ...", fg="green")
-        trigger_sunburst_update()
-        click.secho("   ... done.", fg="green")
-    except Exception as exc:
-        click.secho(
-            f"Failed to update charts. {exc}.",
-            fg="red",
+    if imported:
+        trigger_cache_update(get_external_service())
+    if failed:
+        raise CliResponseException(
+            f"Project '{result.project_id}' was created, but {len(failed)} dataset(s) "
+            f"failed: {', '.join(o.dataset.filename for o in failed)}. "
+            "Add them with 'flask dataset add'."
         )
-        raise click.Abort()
-
-
-def _get_filename_and_title(metadata: ProjectMetaDataDto) -> tuple[str, str]:
-    regexp = re.compile(r"(?:file=)(?P<file>.*),\s*(?:title=)(?P<title>.*)")
-    if metadata.note is None:
-        raise Exception(
-            "'note' must be str with format 'file=filename.bedrmod, title=title'"
-        )
-    m = regexp.match(metadata.note)
-    if m is not None:
-        return m["file"].strip(), m["title"].strip()
-    else:
-        raise Exception("Unable to match 'file' or 'title' from 'note'.")
-
-
-def _validate_input(uuid: str) -> ProjectTemplate:
-    file_service = get_file_service()
-    with file_service.open_project_request_file(uuid) as fh:
-        project_template_raw = fh.read()
-        project_template = ProjectTemplate.model_validate_json(project_template_raw)
-    return project_template
-
-
-def _get_modification_ids(values):
-    modification_ids = []
-    for rna, modomics in values:
-        modification_id = (
-            get_session()
-            .execute(select(Modification.id).filter_by(rna=rna, modomics_id=modomics))
-            .scalar_one()
-        )
-        modification_ids.append(modification_id)
-    return modification_ids
-
-
-def _get_organism_id(organism):
-    return (
-        get_session()
-        .execute(
-            select(Organism.id).filter_by(taxa_id=organism.taxa_id, cto=organism.cto)
-        )
-        .scalar_one()
-    )
-
-
-def _get_technology_id(metadata):
-    return (
-        get_session()
-        .execute(
-            select(DetectionTechnology.id).filter_by(
-                method_id=metadata.method_id, tech=metadata.tech
-            )
-        )
-        .scalar_one()
-    )

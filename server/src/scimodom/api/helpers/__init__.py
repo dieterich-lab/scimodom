@@ -1,6 +1,7 @@
 """Provide API helpers."""
 
 from .errors import (
+    create_cache_unavailable_response,
     ClientResponseException,
     FileTooLargeException,
     create_error_response,
@@ -35,6 +36,7 @@ from .validation import (
     get_valid_rna_type,
     parse_valid_rna_type,
     get_valid_taxa_id,
+    get_optional_valid_taxa_id,
     parse_valid_taxa_id,
     get_optional_valid_biotypes,
     get_optional_valid_features,
@@ -46,6 +48,7 @@ from .validation import (
     ValidCoords,
     OptionalValidCoords,
     parse_valid_dataset,
+    parse_valid_project,
     parse_valid_bam,
     get_optional_valid_dataset_id_list,
     get_optional_valid_tmp_file_id,
@@ -88,6 +91,7 @@ __all__ = [
     "get_valid_rna_type",
     "parse_valid_rna_type",
     "get_valid_taxa_id",
+    "get_optional_valid_taxa_id",
     "parse_valid_taxa_id",
     "get_optional_valid_biotypes",
     "get_optional_valid_features",
@@ -99,6 +103,7 @@ __all__ = [
     "ValidCoords",
     "OptionalValidCoords",
     "parse_valid_dataset",
+    "parse_valid_project",
     "parse_valid_bam",
     "get_optional_valid_dataset_id_list",
     "get_optional_valid_tmp_file_id",

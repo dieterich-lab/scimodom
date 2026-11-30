@@ -2,8 +2,10 @@ from pathlib import Path
 from posixpath import join as urljoin
 
 import pytest
+from sqlalchemy import select, update
 
 from scimodom.database.models import (
+    AnnotationRelease,
     Annotation,
     AnnotationVersion,
     GenomicAnnotation,
@@ -11,9 +13,8 @@ from scimodom.database.models import (
 from scimodom.services.annotation import (
     EnsemblAnnotationService,
     AnnotationNotFoundError,
-    AnnotationVersionError,
 )
-from scimodom.utils.specs.enums import AssemblyFileType
+from scimodom.services.ensembl import EnsemblAssemblyClient
 from tests.mocks.web import MockWebService
 from tests.mocks.enums import MockEnsembl
 
@@ -52,16 +53,37 @@ class MockGeneService:
         pass
 
 
+def _mock_organism_and_assembly(taxa_id):
+    if taxa_id == 9606:
+        return "Homo sapiens", "Homo_sapiens", "GRCh38"
+    return "Mus musculus", "Mus_musculus", "GRCm38"
+
+
 class MockFileService:
     @staticmethod
-    def get_annotation_dir(taxa_id):
-        if taxa_id == 9606:
-            assembly = "GRCh38"
-            name = "Homo_sapiens"
-        else:
-            assembly = "GRCm38"
-            name = "Mus_musculus"
-        return f"/data/annotation/{name}/{assembly}"
+    def get_annotation_dir(taxa_id, assembly_name=None):
+        _, name, current_assembly = _mock_organism_and_assembly(taxa_id)
+        if assembly_name is None:
+            assembly_name = current_assembly
+        return Path("/data", "annotation", name, assembly_name)
+
+    @classmethod
+    def get_annotation_release_dir(cls, taxa_id, source, release, assembly_name=None):
+        return Path(
+            cls.get_annotation_dir(taxa_id, assembly_name=assembly_name),
+            source,
+            str(release),
+        )
+
+
+class MockAssemblyService:
+    @staticmethod
+    def get_organism(taxa_id):
+        return _mock_organism_and_assembly(taxa_id)[0]
+
+    @staticmethod
+    def get_name_for_version(taxa_id):
+        return _mock_organism_and_assembly(taxa_id)[2]
 
 
 def _get_ensembl_annotation_service(
@@ -75,6 +97,7 @@ def _get_ensembl_annotation_service(
         web_service=MockWebService(url_to_result),  # noqa
         gene_service=MockGeneService(),  # noqa
         file_service=MockFileService(),  # noqa
+        ensembl_client=EnsemblAssemblyClient(MockWebService(url_to_result)),  # noqa
     )
 
 
@@ -88,33 +111,32 @@ def test_init(Session):
     assert service._version == "EyRBnPeVwbzW"
 
 
-def test_get_annotation(Session, setup, mocker):
-    mocker.patch("scimodom.services.annotation.ensembl.Ensembl", MockEnsembl)
+def test_get_current(Session, setup, mocker):
     service = _get_ensembl_annotation_service(Session)
-    annotation = service.get_annotation(9606)
+    annotation = service.get_current(9606)
     assert annotation.release == 110
-    assert annotation.taxa_id == 9606
+    assert annotation.inst_assembly.name == "GRCh38"
+    assert annotation.inst_assembly.taxa_id == 9606
     assert annotation.source == "ensembl"
     assert annotation.version == "EyRBnPeVwbzW"
 
 
-def test_get_annotation_wrong_specs(Session, mocker):
-    mocker.patch("scimodom.services.annotation.ensembl.Ensembl", MockEnsembl)
+def test_get_annotation_any_release(Session, setup, mocker):
+    # the annotation row states which release an annotation is; it is
+    # no longer checked against a global one, which is what forced
+    # every organism into lockstep. A second release on the same
+    # assembly is what an annotation-only upgrade produces.
     with Session() as session, session.begin():
-        session.add(AnnotationVersion(version_num="EyRBnPeVwbzW"))
-        session.add(
-            Annotation(
-                release=111, taxa_id=9606, source="ensembl", version="EyRBnPeVwbzW"
-            )
+        session.execute(
+            update(Annotation)
+            .where(Annotation.version == "EyRBnPeVwbzW", Annotation.assembly_id == 1)
+            .values(release=111)
         )
+        session.add(AnnotationRelease(source="ensembl", release=111, archive="jan2024"))
     service = _get_ensembl_annotation_service(Session)
-    with pytest.raises(AnnotationVersionError) as exc:
-        service.get_annotation(9606)
-    assert (
-        (str(exc.value))
-        == "Mismatch between annotation release '111' and current database Ensembl release '110'."
-    )
-    assert exc.type == AnnotationVersionError
+    annotation = service.get_current(9606)
+    assert annotation.release == 111
+    assert annotation.inst_assembly.name == "GRCh38"
 
 
 def test_get_annotation_fail(Session):
@@ -122,36 +144,43 @@ def test_get_annotation_fail(Session):
         session.add(AnnotationVersion(version_num="EyRBnPeVwbzW"))
     service = _get_ensembl_annotation_service(Session)
     with pytest.raises(AnnotationNotFoundError) as exc:
-        service.get_annotation(9606)
+        service.get_current(9606)
     assert (str(exc.value)) == "No such ensembl annotation for taxonomy ID: 9606."
     assert exc.type == AnnotationNotFoundError
 
 
 def test_get_release_path(Session, setup, mocker):
-    mocker.patch("scimodom.services.annotation.ensembl.Ensembl", MockEnsembl)
     service = _get_ensembl_annotation_service(Session)
-    annotation = service.get_annotation(9606)
+    annotation = service.get_current(9606)
     release_path = service.get_release_path(annotation)
-    expected_release_path = Path("/data", "annotation", "Homo_sapiens", "GRCh38", "110")
+    # the source is part of the path, cf. uq_annotation_rtv
+    expected_release_path = Path(
+        "/data", "annotation", "Homo_sapiens", "GRCh38", "ensembl", "110"
+    )
     assert release_path == expected_release_path
 
 
-def test_release_exists(Session, setup, mocker):
-    mocker.patch("scimodom.services.annotation.ensembl.Ensembl", MockEnsembl)
+def test_has_records(Session, setup, mocker):
     with Session() as session, session.begin():
         genomic_annotation = GenomicAnnotation(
             id="ENSG00000000001", annotation_id=1, name="A", biotype="protein_coding"
         )
         session.add(genomic_annotation)
     service = _get_ensembl_annotation_service(Session)
-    annotation = service.get_annotation(9606)
-    assert service._release_exists(annotation.id)
+    annotation = service.get_current(9606)
+    assert service._has_records(annotation)
+
+
+def test_has_records_is_false_without_them(Session, setup, mocker):
+    service = _get_ensembl_annotation_service(Session)
+    annotation = service.get_current(9606)
+    assert not service._has_records(annotation)
 
 
 def test_ensembl_annotation_paths(Session, setup, mocker):
-    mocker.patch("scimodom.services.annotation.ensembl.Ensembl", MockEnsembl)
+    mocker.patch("scimodom.services.ensembl.Ensembl", MockEnsembl)
     service = _get_ensembl_annotation_service(Session)
-    annotation = service.get_annotation(9606)
+    annotation = service.get_current(9606)
     release_path = service.get_release_path(annotation)
     annotation_file, url = service._get_annotation_paths(annotation, release_path)
     expected_annotation_file = service.ANNOTATION_FILE(
@@ -162,6 +191,7 @@ def test_ensembl_annotation_paths(Session, setup, mocker):
         "annotation",
         "Homo_sapiens",
         "GRCh38",
+        "ensembl",
         "110",
         expected_annotation_file,
     )
@@ -174,3 +204,113 @@ def test_ensembl_annotation_paths(Session, setup, mocker):
     )
     assert annotation_file == expected_annotation_path
     assert url == expected_url
+
+
+def test_release_path_follows_the_annotation_not_the_current_assembly(
+    Session, setup, mocker
+):
+    # the whole point of the FK: an annotation on an assembly that is
+    # no longer current still resolves to its own directory
+    with Session() as session, session.begin():
+        # GRCh37 (id 3) is not the current assembly
+        session.execute(
+            update(Annotation).where(Annotation.release == 109).values(assembly_id=3)
+        )
+    service = _get_ensembl_annotation_service(Session)
+    current = service.get_current_by_taxa_and_source(9606, "ensembl")
+    assert current.release == 110
+    assert service.get_release_path(current) == Path(
+        "/data", "annotation", "Homo_sapiens", "GRCh38", "ensembl", "110"
+    )
+    old_annotation = service._session.execute(
+        select(Annotation).where(Annotation.release == 109)
+    ).scalar_one()
+    assert service.get_release_path(old_annotation) == Path(
+        "/data", "annotation", "Homo_sapiens", "GRCh37", "ensembl", "109"
+    )
+
+
+def test_annotation_version_is_read_on_each_access(Session, setup):
+    # an upgrade changes the current version; a service built once at
+    # start-up must not keep handing out the version it saw then
+    service = _get_ensembl_annotation_service(Session)
+    assert service.get_current(9606).release == 110
+    service._session.execute(
+        update(AnnotationVersion).values(version_num="A8syx5TzWlK0")
+    )
+    service._session.commit()
+    # same service instance, no rebuild
+    assert service.get_current(9606).release == 109
+
+
+# catalog
+
+
+def test_get_annotations(Session, setup):  # noqa
+    service = _get_ensembl_annotation_service(Session)
+    assert service.get_annotations() == [
+        {
+            "id": 1,
+            "source": "ensembl",
+            "release": 110,
+            "archive": "jul2023",
+            "browse_url": "https://jul2023.archive.ensembl.org/Homo_sapiens",
+            "assembly_id": 1,
+            "assembly_name": "GRCh38",
+            "taxa_id": 9606,
+            "taxa_name": "Homo sapiens",
+        },
+        {
+            "id": 2,
+            "source": "ensembl",
+            "release": 110,
+            "archive": "jul2023",
+            "browse_url": "https://jul2023.archive.ensembl.org/Mus_musculus",
+            "assembly_id": 2,
+            "assembly_name": "GRCm38",
+            "taxa_id": 10090,
+            "taxa_name": "Mus musculus",
+        },
+    ]
+
+
+def test_get_annotations_by_taxa(Session, setup):  # noqa
+    service = _get_ensembl_annotation_service(Session)
+    assert [row["taxa_id"] for row in service.get_annotations(10090)] == [10090]
+
+
+def test_get_annotations_excludes_superseded(Session, setup):  # noqa
+    # the fixture holds a release 109 annotation of a past version;
+    # it has no data in the database and must not be reported
+    service = _get_ensembl_annotation_service(Session)
+    assert [row["release"] for row in service.get_annotations()] == [110, 110]
+
+
+def test_get_annotations_follows_the_annotation_version(Session, setup):  # noqa
+    # an annotation-only upgrade retires release 110 for release 109:
+    # the catalog reports the new release and its archive, without
+    # the service being rebuilt
+    service = _get_ensembl_annotation_service(Session)
+    assert service.get_annotations(9606)[0]["release"] == 110
+    # an upgrade bumps the version rather than rewriting the rows
+    service._session.execute(
+        update(AnnotationVersion).values(version_num="A8syx5TzWlK0")
+    )
+    service._session.commit()
+    row = service.get_annotations(9606)[0]
+    assert row["release"] == 109
+    assert row["browse_url"] == "https://feb2023.archive.ensembl.org/Homo_sapiens"
+
+
+def test_get_annotations_without_archive(Session, setup):  # noqa
+    # a release with no archive recorded: there is no page to link to
+    service = _get_ensembl_annotation_service(Session)
+    service._session.execute(
+        update(AnnotationRelease)
+        .where(AnnotationRelease.release == 110)
+        .values(archive=None)
+    )
+    service._session.commit()
+    row = service.get_annotations(9606)[0]
+    assert row["archive"] is None
+    assert row["browse_url"] is None

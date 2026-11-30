@@ -5,7 +5,6 @@ import pytest
 from scimodom.services.sunburst import SunburstService
 from scimodom.utils.specs.enums import SunburstChartType
 
-
 EXTECTED_SEARCH_CACHE_CONTENT = """[{"name": "Search", "children": [{"name": "m5C", "children": [{"name": "H. sapiens", "children": [{"name": "Cell type 1", "children": [{"name": "Technology 1", "size": 1}]}]}]}, {"name": "m6A", "children": [{"name": "H. sapiens", "children": [{"name": "Cell type 1", "children": [{"name": "Technology 1", "size": 1}, {"name": "Technology 2", "size": 4}]}, {"name": "Cell type 2", "children": [{"name": "Technology 2", "size": 1}]}]}]}]}]"""
 
 # returns 5 datasets while there are actually 4, dataset 1 having both m5C and m6A
@@ -16,7 +15,7 @@ class MockFileService:
     def __init__(self):
         self._sunburst_cache_content = ""
 
-    def update_sunburst_cache(
+    def update_index_cache(
         self, name: str, generator: Generator[str, None, None]
     ):  # noqa
         for element in generator:

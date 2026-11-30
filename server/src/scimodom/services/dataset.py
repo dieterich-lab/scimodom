@@ -1,39 +1,38 @@
+import logging
 from datetime import datetime, timezone
 from functools import cache
-import logging
-from typing import List, Dict, Optional, TextIO
+from typing import TextIO
 
-from sqlalchemy import select, func, delete
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
 
 from scimodom.database.buffer import InsertBuffer
 from scimodom.database.database import get_session
 from scimodom.database.models import (
+    Data,
+    DataAnnotation,
     Dataset,
     DatasetModificationAssociation,
     DetectionTechnology,
-    Modomics,
     Modification,
+    Modomics,
     Organism,
-    Project,
     Taxa,
-    ProjectSource,
     User,
     UserProjectAssociation,
-    Data,
-    DataAnnotation,
 )
-from scimodom.services.annotation import get_annotation_service, AnnotationService
+from scimodom.services.annotation import AnnotationService, get_annotation_service
 from scimodom.services.file import FileService, get_file_service
+from scimodom.services.selection import SelectionService, get_selection_service
 from scimodom.services.validator import (
-    _DatasetImportContext,
     DatasetUpdateError,
     ValidatorService,
+    _DatasetImportContext,
     get_validator_service,
 )
-from scimodom.utils.importer.bed_importer import EufImporter
 from scimodom.utils.dtos.bedtools import EufRecord
+from scimodom.utils.importer.bed_importer import EufImporter
 from scimodom.utils.specs.enums import AnnotationSource, Identifiers
 from scimodom.utils.utils import gen_short_uuid
 
@@ -41,17 +40,13 @@ logger = logging.getLogger(__name__)
 
 
 class DatasetService:
-    """Provides methods to retrieve and manage
-    datasets and related data.
+    """Provides methods to retrieve and manage datasets and related data.
 
     :param session: SQLAlchemy ORM session
-    :type session: Session
     :param annotation_service: Annotation service instance
-    :type annotation_service: AnnotationService
     :param file_service: File service instance
-    :type file_service: FileService
     :param validator_service: Validator service instance
-    :type validator_service: ValidatorService
+    :param selection_service: Selection service instance
     """
 
     def __init__(
@@ -60,11 +55,13 @@ class DatasetService:
         annotation_service: AnnotationService,
         file_service: FileService,
         validator_service: ValidatorService,
+        selection_service: SelectionService,
     ):
         self._session = session
         self._annotation_service = annotation_service
         self._file_service = file_service
         self._validator_service = validator_service
+        self._selection_service = selection_service
 
     def get_by_id(self, dataset_id: str) -> Dataset:
         """Retrieve dataset by EUFID.
@@ -74,13 +71,20 @@ class DatasetService:
         """
         return self._session.get_one(Dataset, dataset_id)
 
-    def get_dataset_count(self, user: Optional[User] = None) -> int:
+    def get_dataset_count(
+        self, user: User | None = None, taxa_id: int | None = None
+    ) -> int:
         """Count datasets.
 
         :param user: Restricts the count to projects associated with user.
+        :param taxa_id: Restricts the count to a taxon.
         :return: Number of datasets
         """
         query = select(func.count(Dataset.id))
+        if taxa_id is not None:
+            query = query.join(Organism, Organism.id == Dataset.organism_id).where(
+                Organism.taxa_id == taxa_id
+            )
         if user is not None:
             query = (
                 query.join(
@@ -94,8 +98,8 @@ class DatasetService:
 
     def get_datasets(
         self,
-        user: Optional[User] = None,
-    ) -> List[Dict[str, str]]:
+        user: User | None = None,
+    ) -> list[dict[str, str]]:
         """Get all datasets (metadata and selection).
 
         :param user: Restricts results based on projects associated with user.
@@ -158,44 +162,34 @@ class DatasetService:
         dry_run_flag: bool = False,
         dataset_id: str | None = None,
     ) -> str:
-        """Import dataset and records from bedRMod formatted file
-        and write into the database.
+        """Import dataset and records from bedRMod.
 
         :param stream: Input stream
-        :type stream: TextIO
         :param source: Import file name
-        :type source: str
-        :param project_id: Project SMID
-        :type project_id: str
-        :param title: Datatset title
-        :type title: str
-        :param assembly_id: Assembly ID
-        :type assembly_id: int
-        :param modification_ids: Modification ID(s)
-        :type modification_ids: list[int]
-        :param organism_id: Organism ID
-        :type organism_id: int
-        :param technology_id: Technology ID
-        :type technology_id: int
+        :param project_id: Project identifier (SMID)
+        :param title: Dataset title
+        :param assembly_id: Assembly identifier
+        :param modification_ids: Modification identifier(s)
+        :param organism_id: Organism identifier
+        :param technology_id: Technology identifier
         :param annotation_source: Source of annotation
-        :type annotation_source: AnnotationSource
-        :param dry_run_flag: If true, validate data w/o writing into the database. Default is False.
-        :type dry_run_flag: bool
-        :param dataset_id: Update data and data annotation records for this EUFID (dataset). This is silently
-        ignored if 'dry_run_flag' is set. Default is None.
-        :type dataset_id: str | None
-        :returns: EUFID - in case of a dry run the value 'DRYRUNDRYRUN' is returned.
-        :rtype: str
+        :param dry_run_flag: If true, validate data import/update.
+        Default is False.
+        :param dataset_id: Dataset identifier (EUFID) to update. Only data and
+        annotation records are updated; the metadata and modifications cannot
+        be changed. When provided with dry_run_flag, validate the update without
+        writing to the database. Default is None.
+        :return: EUFID; 'DRYRUNDRYRUN' is returned for a dry run that does not
+        target an existing dataset.
         """
-        update_flag = False
-        if dry_run_flag:
-            dataset_id = "DRYRUNDRYRUN"
-        elif dataset_id is not None:
+        update_flag = dataset_id is not None
+        if update_flag:
             try:
                 self._session.get_one(Dataset, dataset_id)
             except NoResultFound:
                 raise DatasetUpdateError(f"No such dataset: '{dataset_id}'.")
-            update_flag = True
+        elif dry_run_flag:
+            dataset_id = "DRYRUNDRYRUN"
         else:
             dataset_id = self._generate_eufid()
 
@@ -235,28 +229,24 @@ class DatasetService:
         - bam_file
         - dataset
 
-        Associated BAM files are deleted from
-        the file system.
+        This is a single transaction: everything is deleted, or, if
+        anything fails, nothing. Associated BAM files are deleted from
+        the file system after the commit.
 
         :param dataset: Dataset instance to delete
-        :type dataset: Dataset
         """
         try:
             self._delete_data_records(dataset.id)
             self._session.execute(
                 delete(DatasetModificationAssociation).filter_by(dataset_id=dataset.id)
             )
-            bam_list = self._file_service.get_bam_file_list(dataset)
-            for bam in bam_list:
-                bam_file = self._file_service.get_bam_file(
-                    dataset, bam["original_file_name"]
-                )
-                self._file_service.remove_bam_file(bam_file)
+            bam_paths = self._file_service.delete_bam_file_records(dataset)
             self._session.delete(dataset)
             self._session.commit()
         except Exception:
             self._session.rollback()
             raise
+        self._file_service.remove_files(bam_paths)
 
     @staticmethod
     def _get_data_record(record: EufRecord, context: _DatasetImportContext):
@@ -288,17 +278,26 @@ class DatasetService:
             self._import_data_records(context, importer)
             self._add_association(context)
             if not context.dry_run_flag:
+                selection_ids = [
+                    self._selection_service.get_or_create_selection(
+                        modification_id,
+                        context.organism_id,
+                        context.technology_id,
+                    )
+                    for modification_id in context.modification_ids
+                ]
                 self._annotation_service.annotate_data(
                     taxa_id=context.taxa_id,
                     annotation_source=context.annotation_source,
                     dataset_id=context.dataset_id,
-                    selection_ids=context.selection_ids,
+                    selection_ids=selection_ids,
                 )
                 self._session.commit()
 
                 logger.info(
-                    f"Added dataset {context.dataset_id} to project {context.project_id} with title = {context.title}, "
-                    f"and the following selections: {context.selection_ids}. "
+                    f"Added dataset {context.dataset_id} to project "
+                    f"{context.project_id} with title = {context.title} "
+                    f"and the following selections: {selection_ids}. "
                 )
 
     def _create_dataset(self, context: _DatasetImportContext):
@@ -344,13 +343,12 @@ class DatasetService:
                     buffer.queue(data)
 
     def _delete_data_records(self, dataset_id: str):
-        data_ids_to_delete = (
-            self._session.execute(select(Data.id).filter_by(dataset_id=dataset_id))
-            .scalars()
-            .all()
-        )
         self._session.execute(
-            delete(DataAnnotation).where(DataAnnotation.data_id.in_(data_ids_to_delete))
+            delete(DataAnnotation).where(
+                DataAnnotation.data_id.in_(
+                    select(Data.id).filter_by(dataset_id=dataset_id)
+                )
+            )
         )
         self._session.execute(delete(Data).filter_by(dataset_id=dataset_id))
 
@@ -374,15 +372,14 @@ def _none_if_empty(x):
 
 @cache
 def get_dataset_service() -> DatasetService:
-    """Helper function to set up a DatasetService object by injecting its dependencies.
+    """Instantiate a DatasetService object by injecting its dependencies.
 
-    :returns: Dataset service instance
-    :rtype: DatasetService
+    :return: Dataset service instance
     """
-
     return DatasetService(
         session=get_session(),
         annotation_service=get_annotation_service(),
         file_service=get_file_service(),
         validator_service=get_validator_service(),
+        selection_service=get_selection_service(),
     )

@@ -16,15 +16,20 @@ from scimodom.services.annotation.gtrnadb import GtRNAdbAnnotationService
 from scimodom.services.assembly import AssemblyService
 from scimodom.services.bedtools import BedToolsService
 from scimodom.services.data import DataService
+from scimodom.services.selection import SelectionService
 from scimodom.services.dataset import DatasetService
+from scimodom.services.ensembl import EnsemblAssemblyClient
 from scimodom.services.external import ExternalService
 from scimodom.services.file import FileService
 from scimodom.services.gene import GeneService
 from scimodom.services.sunburst import SunburstService
 from scimodom.services.web import WebService
 from scimodom.services.validator import ValidatorService
-from scimodom.utils.specs.enums import AnnotationSource, SunburstChartType
-from tests.mocks.enums import MockEnsembl
+from scimodom.utils.specs.enums import (
+    AnnotationSource,
+    IndexCacheType,
+    SunburstChartType,
+)
 
 EXON = """1\t65000\t65300\tGENE1\t.\t+\tENSG00000000001\tprotein_coding
 1\t65418\t65433\tGENE2\t.\t+\tENSG00000000002\tprotein_coding
@@ -143,7 +148,14 @@ def test_data(tmp_path, genomic_annotation):
     with open(d / "chrom.sizes", "w") as fh:
         fh.write("1\t248956422\n")
     # add required annotation files
-    d = tmp_path / FileService.ANNOTATION_DEST / "Homo_sapiens" / "GRCh38" / "110"
+    d = (
+        tmp_path
+        / FileService.ANNOTATION_DEST
+        / "Homo_sapiens"
+        / "GRCh38"
+        / "ensembl"
+        / "110"
+    )
     d.mkdir(parents=True, exist_ok=True)
     for feature, string in FEATURES.items():
         with open(d / feature, "w") as fh:
@@ -160,6 +172,7 @@ def _get_assembly_service(session, external_service, web_service, file_service):
         external_service=external_service,
         web_service=web_service,
         file_service=file_service,
+        ensembl_client=EnsemblAssemblyClient(web_service),
     )
 
 
@@ -172,6 +185,9 @@ def _get_annotation_service(
     gene_service,
     file_service,
 ):
+    assembly_service = _get_assembly_service(
+        session, external_service, web_service, file_service
+    )
     return AnnotationService(
         session=session,
         services_by_annotation_source={
@@ -183,6 +199,7 @@ def _get_annotation_service(
                 web_service=web_service,
                 gene_service=gene_service,
                 file_service=file_service,
+                ensembl_client=EnsemblAssemblyClient(web_service),
             ),
             AnnotationSource.GTRNADB: GtRNAdbAnnotationService(
                 session=session,
@@ -268,14 +285,16 @@ def _get_dataset_service(session, tmp_path):
         annotation_service=annotation_service,
         file_service=file_service,
         validator_service=validator_service,
+        selection_service=SelectionService(session, gene_service=gene_service),
     )
 
 
 # tests
 
 
-def test_import_data(Session, selection, project, test_data, tmp_path, freezer, mocker):
-    mocker.patch("scimodom.services.annotation.ensembl.Ensembl", MockEnsembl)
+def test_import_data(
+    Session, selection, project, project_selection, test_data, tmp_path, freezer, mocker
+):
     service = _get_dataset_service(Session(), tmp_path)
     file_handle = StringIO(EUF_FILE)
     freezer.move_to("2024-06-20 12:00:00")
@@ -320,6 +339,8 @@ def test_import_data(Session, selection, project, test_data, tmp_path, freezer, 
         gene_set = set(service._file_service.get_gene_cache(1))
         assert gene_set == {"GENE1", "GENE2"}
         for chart_type in SunburstChartType:
-            # tmp_path / FileService.SUNBURST_CACHE_DEST / chart_type.value
-            with service._file_service.open_sunburst_cache(chart_type.value) as fh:
+            # tmp_path / FileService.INDEX_CACHE_DEST / chart_type.value
+            with service._file_service.open_index_cache(
+                IndexCacheType.SUNBURST, f"sunburst_{chart_type.value}.json"
+            ) as fh:
                 assert fh.read() == EXPECTED_CHARTS[chart_type.value]

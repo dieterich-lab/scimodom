@@ -1,34 +1,35 @@
+"""Classes and methods for Ensembl annotations."""
+
 import logging
 import shutil
+from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar, Callable
-from posixpath import join as urljoin
+from typing import Any, ClassVar
 
 from scimodom.database.buffer import InsertBuffer
-from scimodom.database.models import Annotation, DataAnnotation, GenomicAnnotation
+from scimodom.database.models import (
+    Annotation,
+    DataAnnotation,
+    GenomicAnnotation,
+)
 from scimodom.services.annotation.generic import GenericAnnotationService
-from scimodom.utils.specs.enums import AssemblyFileType, Ensembl
+from scimodom.services.ensembl import EnsemblAssemblyClient
+from scimodom.utils.specs.enums import AnnotationSource, AssemblyFileType
 
 logger = logging.getLogger(__name__)
-
-
-class AnnotationVersionError(Exception):
-    """Exception handling for Annotation version mismatch."""
-
-    pass
 
 
 class EnsemblAnnotationService(GenericAnnotationService):
     """Utility class to handle Ensembl annotation.
 
+    :param ensembl_client: Ensembl assembly client (owns
+    the Ensembl URL layout)
     :params FMT: Annotation file format
-    :type FMT: str
     :param ANNOTATION_FILE: Annotation file name
-    :type ANNOTATION_FILE: Callable
     :param FEATURES: Genomic features
-    :type FEATURES: dict of {str: dict of {str: str}}
     """
 
+    ANNOTATION_SOURCE: ClassVar[str] = AnnotationSource.ENSEMBL.value
     FMT: ClassVar[str] = "gtf"  # only handles GTF
     ANNOTATION_FILE: ClassVar[
         Callable
@@ -42,51 +43,87 @@ class EnsemblAnnotationService(GenericAnnotationService):
         },
         "extended": {"intron": "Intronic", "intergenic": "Intergenic"},
     }
+    # TODO: organisms served without the ".chr" variant, cf. #149
+    NO_CHR_VARIANT_TAXA: ClassVar[list[int]] = [4932, 6239]
 
-    def get_annotation(self, taxa_id: int) -> Annotation:
-        """Retrieve annotation from taxonomy ID.
+    def __init__(
+        self,
+        ensembl_client: EnsemblAssemblyClient,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        self._ensembl_client = ensembl_client
 
-        :param taxa_id: Taxonomy ID
-        :type taxa_id: int
-        :returns: Annotation instance
-        :rtype: Annotation
+    def get_current(self, taxa_id: int) -> Annotation:
+        """Retrieve the current annotation.
 
-        :raises: AnnotationNotFoundError
+        :param taxa_id: NCBI taxon
+        :raise: AnnotationNotFoundError
+        :return: Annotation instance
         """
-        annotation = self.get_annotation_from_taxid_and_source(taxa_id, "ensembl")
-        if not annotation.release == Ensembl.RELEASE.value:
-            raise AnnotationVersionError(
-                f"Mismatch between annotation release '{annotation.release}' and "
-                f"current database Ensembl release '{Ensembl.RELEASE.value}'."
+        return self.get_current_by_taxa_and_source(
+            taxa_id,
+            self.ANNOTATION_SOURCE,
+        )
+
+    def get_annotations(
+        self,
+        taxa_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Get the current Ensembl annotations.
+
+        This adds the browser page of the archive the
+        release is served from. A record annotated here
+        is browsed at the release it was annotated with.
+
+        :param taxa_id: NCBI taxon or None
+        :return: JSON array with extended annotations
+        """
+        annotations = super().get_annotations(taxa_id)
+        for annotation in annotations:
+            annotation["browse_url"] = self._ensembl_client.get_browse_url(
+                annotation["archive"], annotation["taxa_name"]
             )
-        return annotation
+        return annotations
 
-    def create_annotation(self, taxa_id: int, **kwargs) -> None:
-        """This method automates the creation of Ensembl
-        annotations for a given organism for the current
-        release. The annotation must exist in the database.
+    def create_current_annotation(self, taxa_id: int, **kwargs) -> None:
+        """Create the current Ensembl annotation of a taxon.
 
-        :param taxa_id: Taxonomy ID
-        :type taxa_id: int
+        :param taxa_id: NCBI taxon
         """
-        annotation = self.get_annotation(taxa_id)
-        if self._release_exists(annotation.id):
+        annotation = self.get_current(taxa_id)
+        if self._has_records(annotation):
             return
 
+        assembly = annotation.inst_assembly
         release_path = self.get_release_path(annotation)
-        annotation_file, url = self._get_annotation_paths(annotation, release_path)
+        annotation_file, url = self._get_annotation_paths(
+            annotation,
+            release_path,
+        )
         chrom_file = self._file_service.get_assembly_file_path(
-            annotation.taxa_id, AssemblyFileType.CHROM
+            assembly.taxa_id,
+            AssemblyFileType.CHROM,
+            assembly_name=assembly.name,
         )
 
         logger.info(
-            f"Setting up Ensembl {annotation.release} for {annotation.taxa_id}..."
+            f"Setting up Ensembl {annotation.release} for '{assembly.name}' "
+            f"(organism {assembly.taxa_id})..."
         )
 
         try:
-            release_path.mkdir(parents=True, exist_ok=False)
+            self._file_service.create_annotation_release_dir(
+                assembly.taxa_id,
+                annotation.source,
+                annotation.release,
+                assembly_name=assembly.name,
+            )
         except FileExistsError as exc:
-            exc.add_note(f"... but no records found for annotation {annotation.id}.")
+            exc.add_note(
+                f"Orphaned files detected: annotation '{annotation.id}' for "
+                f"taxon '{taxa_id}' has files on the system but no database records"
+            )
             raise
 
         try:
@@ -104,16 +141,17 @@ class EnsemblAnnotationService(GenericAnnotationService):
             shutil.rmtree(release_path)
             raise
 
-    def _annotate_data_in_database(self, taxa_id: int, dataset_id: str) -> None:
-        """Annotate Data: add entries to DataAnnotation
-        for a given dataset.
+    def _annotate_data_in_database(
+        self,
+        taxa_id: int,
+        dataset_id: str,
+    ) -> None:
+        """Add entries to DataAnnotation for a given dataset.
 
-        :param taxa_id: Taxonomy ID
-        :type taxa_id: int
-        :param dataset_id: EUF ID
-        :type dataset_id: str
+        :param taxa_id: NCBI taxon
+        :param dataset_id: Dataset identifier
         """
-        annotation = self.get_annotation(taxa_id)
+        annotation = self.get_current(taxa_id)
         release_path = self.get_release_path(annotation)
 
         logger.debug(f"Annotating records for EUFID {dataset_id}...")
@@ -128,7 +166,11 @@ class EnsemblAnnotationService(GenericAnnotationService):
             for record in annotated_records:
                 buffer.queue(DataAnnotation(**record.model_dump()))
 
-    def _update_database(self, annotation_id: int, annotation_file: Path) -> None:
+    def _update_database(
+        self,
+        annotation_id: int,
+        annotation_file: Path,
+    ) -> None:
         records = self._bedtools_service.get_ensembl_annotation_records(
             annotation_file,
             annotation_id,
@@ -141,20 +183,21 @@ class EnsemblAnnotationService(GenericAnnotationService):
     def _get_annotation_paths(
         self, annotation: Annotation, release_path: Path
     ) -> tuple[Path, str]:
+        assembly = annotation.inst_assembly
+        organism = assembly.inst_taxa.name
         filen = self.ANNOTATION_FILE(
-            organism=release_path.parent.parent.name,
-            assembly=release_path.parent.name,
+            organism=self._ensembl_client.get_organism_url_name(organism).capitalize(),
+            assembly=assembly.name,
             release=annotation.release,
             fmt=self.FMT,
         )
-        # TODO: AD HOC
-        if annotation.taxa_id in [4932, 6239]:
+        # TODO: AD HOC, cf. #149
+        if assembly.taxa_id in self.NO_CHR_VARIANT_TAXA:
             filen = filen.replace(".chr", "")
-        url = urljoin(
-            Ensembl.FTP.value,
-            f"release-{annotation.release}",
-            self.FMT,
-            release_path.parent.parent.name.lower(),
-            filen,
+        url = self._ensembl_client.get_annotation_file_url(
+            organism=organism,
+            release=annotation.release,
+            fmt=self.FMT,
+            file_name=filen,
         )
         return Path(release_path, filen), url

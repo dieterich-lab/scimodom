@@ -1,4 +1,5 @@
 import pytest
+from sqlalchemy.exc import NoResultFound
 
 from scimodom.services.utilities import UtilitiesService
 
@@ -79,6 +80,15 @@ def test_get_modomics(Session, utilities_service, setup):
     assert utilities_service.get_modomics() == expected_modomics
 
 
+def test_get_modomics_id_by_short_name(Session, utilities_service, setup):
+    assert utilities_service.get_modomics_id_by_short_name("m6A") == "2000000006A"
+
+
+def test_get_modomics_id_by_short_name_fail(Session, utilities_service, setup):
+    with pytest.raises(NoResultFound):
+        utilities_service.get_modomics_id_by_short_name("XXX")
+
+
 def test_get_methods(Session, utilities_service, setup):
     expected_methods = [
         {
@@ -100,28 +110,16 @@ def test_get_methods(Session, utilities_service, setup):
     assert utilities_service.get_methods() == expected_methods
 
 
-def test_get_selection(Session, utilities_service, selection):
-    expected_selection = {
-        "modification_id": 1,
-        "rna_type": "WTS",
-        "rna_type_name": "whole transcriptome",
-        "modomics_short_name": "m6A",
-        "technology_id": 1,
-        "cls": "NGS 2nd generation",
-        "meth": "Antibody-based sequencing",
-        "tech": "Technology 1",
-        "organism_id": 1,
-        "domain": "Eukarya",
-        "kingdom": "Animalia",
-        "taxa_id": 9606,
-        "taxa_name": "Homo sapiens",
-        "taxa_short_name": "H. sapiens",
-        "cto": "Cell type 1",
-        "selection_id": 1,
-    }
-    selections = utilities_service.get_selections()
-    assert len(selections) == 5
-    assert selections[0] == expected_selection
+def test_get_method_id_by_name(Session, utilities_service, setup):
+    assert (
+        utilities_service.get_method_id_by_name("Antibody-based sequencing")
+        == "91b145ea"
+    )
+
+
+def test_get_method_id_by_name_fail(Session, utilities_service, setup):
+    with pytest.raises(NoResultFound):
+        utilities_service.get_method_id_by_name("XXX")
 
 
 def test_get_release_info(Session, utilities_service, mocker):
@@ -138,3 +136,30 @@ def test_get_release_info(Session, utilities_service, mocker):
         },
     }
     assert utilities_service.get_release_info() == expected_build
+
+
+def test_get_modification_id(Session, utilities_service, selection):
+    assert utilities_service.get_modification_id("WTS", "2000000006A") == 1
+
+
+def test_get_modification_id_fail(Session, utilities_service, selection):
+    with pytest.raises(NoResultFound):
+        utilities_service.get_modification_id("WTS", "XXX")
+
+
+def test_get_organism_id(Session, utilities_service, selection):
+    assert utilities_service.get_organism_id(9606, "Cell type 2") == 2
+
+
+def test_get_organism_id_fail(Session, utilities_service, selection):
+    with pytest.raises(NoResultFound):
+        utilities_service.get_organism_id(9606, "XXX")
+
+
+def test_get_technology_id(Session, utilities_service, selection):
+    assert utilities_service.get_technology_id("0ee048bc", "Technology 2") == 2
+
+
+def test_get_technology_id_fail(Session, utilities_service, selection):
+    with pytest.raises(NoResultFound):
+        utilities_service.get_technology_id("0ee048bc", "XXX")

@@ -5,7 +5,11 @@ from flask import Flask
 
 from scimodom.database.models import Assembly
 from scimodom.cli.assembly import assembly_cli
+from scimodom.services.administration.assembly.provision import (
+    AssemblyProvisioningService,
+)
 from scimodom.services.assembly import AssemblyService
+from scimodom.services.ensembl import EnsemblAssemblyClient
 from scimodom.services.external import ExternalService
 from scimodom.services.file import FileService
 from scimodom.services.web import WebService
@@ -30,6 +34,7 @@ def _get_assembly_service(Session, tmp_path):
         ),
         web_service=WebService(),
         file_service=_get_file_service(Session, tmp_path),
+        ensembl_client=EnsemblAssemblyClient(WebService()),
     )
 
 
@@ -42,22 +47,36 @@ def test_runner():
 
 @pytest.fixture
 def mock_services(mocker, Session, tmp_path):
-    mocker.patch("scimodom.services.assembly.Ensembl", MockEnsembl)
+    mocker.patch("scimodom.services.ensembl.Ensembl", MockEnsembl)
     mocker.patch(
-        "scimodom.cli.assembly.get_assembly_service",
-        return_value=_get_assembly_service(Session, tmp_path),
+        "scimodom.cli.assembly.get_assembly_provisioning_service",
+        return_value=AssemblyProvisioningService(
+            assembly_service=_get_assembly_service(Session, tmp_path)
+        ),
     )
 
 
 # tests
 # Success relies on successful download from Ensembl;
 # the test asserts if files are there, but not their content.
-# DO NOT run this test under the test suite!
+# It is not run by default, use "pytest -m network".
 
 
+@pytest.mark.network
 def test_add_assembly(Session, tmp_path, test_runner, setup, mock_services):
-    result = test_runner.invoke(args=["assembly", "add", "1"], input="y")
-    # exceptions are handled gracefully so exit code will likely always be 0...
+    result = test_runner.invoke(
+        args=[
+            "assembly",
+            "add",
+            "--yes",
+            "--traceback",
+            "--release",
+            "110",
+            "--archive",
+            "jul2023",
+            "9606",
+        ]
+    )
     assert result.exit_code == 0
 
     with Session() as session:
@@ -73,6 +92,5 @@ def test_add_assembly(Session, tmp_path, test_runner, setup, mock_services):
             assert Path(
                 d, "GRCh38", f"Homo_sapiens.GRCh38.dna.chromosome.{chrom}.fa.gz{ext}"
             ).is_file()
-    assert Path(d, "GRCh38", "info.json").is_file()
-    assert Path(d, "GRCh38", "release.json").is_file()
+    assert Path(d, "GRCh38", "manifest.json").is_file()
     assert Path(d, "GRCh38", "chrom.sizes").is_file()
