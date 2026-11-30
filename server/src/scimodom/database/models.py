@@ -2,19 +2,18 @@
 
 from datetime import datetime
 from decimal import Decimal
-from typing import List, Optional
 
 from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Numeric,
     String,
     Text,
-    DateTime,
-    Index,
-    ForeignKey,
     UniqueConstraint,
-    CheckConstraint,
-    Enum,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -23,26 +22,24 @@ from scimodom.utils.specs.enums import Strand, UserState
 
 
 class RNAType(Base):
-    """RNA types (nomenclature).
-
-    NOTE: Annotation-bound RNA type of a selection,
-    exposed in the API as `rna_type`/`rna_type_name`.
-    It is not the same as `Dataset.modification_type`
-    (euf-specs header field).
-    """
+    """RNA types (nomenclature)."""
 
     __tablename__ = "rna_type"
 
-    id: Mapped[str] = mapped_column(String(32), primary_key=True, autoincrement=False)
+    id: Mapped[str] = mapped_column(
+        String(32),
+        primary_key=True,
+        autoincrement=False,
+    )
     name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
 
-    modifications: Mapped[List["Modification"]] = relationship(
+    modifications: Mapped[list["Modification"]] = relationship(
         back_populates="inst_rna"
     )
 
 
 class Modomics(Base):
-    """Modified residues."""
+    """Modified residues (nomenclature)."""
 
     __tablename__ = "modomics"
 
@@ -51,35 +48,48 @@ class Modomics(Base):
     )  # MODOMICS code
     reference_id: Mapped[int] = mapped_column(nullable=False, unique=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
-    short_name: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
+    short_name: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        unique=True,
+    )
     moiety: Mapped[str] = mapped_column(String(32), nullable=False)
-    reference_nucleobase: Mapped[str] = mapped_column(String(32), nullable=False)
+    reference_nucleobase: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+    )
 
-    modifications: Mapped[List["Modification"]] = relationship(
+    modifications: Mapped[list["Modification"]] = relationship(
         back_populates="inst_modomics"
     )
-    # datas: Mapped[List["Data"]] = relationship(back_populates="inst_modomics")
 
 
 class Modification(Base):
-    """Modification (RNA type)."""
+    """Modification."""
 
     __tablename__ = "modification"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    modomics_id: Mapped[str] = mapped_column(ForeignKey("modomics.id"), index=True)
+    modomics_id: Mapped[str] = mapped_column(
+        ForeignKey("modomics.id"),
+        index=True,
+    )
     rna: Mapped[str] = mapped_column(ForeignKey("rna_type.id"))
 
     __table_args__ = (UniqueConstraint(modomics_id, rna),)
 
-    inst_modomics: Mapped["Modomics"] = relationship(back_populates="modifications")
+    inst_modomics: Mapped["Modomics"] = relationship(
+        back_populates="modifications",
+    )
     inst_rna: Mapped["RNAType"] = relationship(back_populates="modifications")
 
-    selections: Mapped[List["Selection"]] = relationship(
+    selections: Mapped[list["Selection"]] = relationship(
         back_populates="inst_modification"
     )
-    datas: Mapped[List["Data"]] = relationship(back_populates="inst_modification")
-    associations: Mapped[List["DatasetModificationAssociation"]] = relationship(
+    datas: Mapped[list["Data"]] = relationship(
+        back_populates="inst_modification",
+    )
+    associations: Mapped[list["DatasetModificationAssociation"]] = relationship(
         back_populates="inst_modification"
     )
 
@@ -89,17 +99,21 @@ class DetectionMethod(Base):
 
     __tablename__ = "method"
 
-    id: Mapped[str] = mapped_column(String(8), primary_key=True, autoincrement=False)
+    id: Mapped[str] = mapped_column(
+        String(8),
+        primary_key=True,
+        autoincrement=False,
+    )
     cls: Mapped[str] = mapped_column(String(32), nullable=False)
     meth: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
 
-    technologies: Mapped[List["DetectionTechnology"]] = relationship(
+    technologies: Mapped[list["DetectionTechnology"]] = relationship(
         back_populates="inst_method"
     )
 
 
 class DetectionTechnology(Base):
-    """Detection methods (technology)."""
+    """Detection technology."""
 
     __tablename__ = "technology"
 
@@ -109,58 +123,91 @@ class DetectionTechnology(Base):
 
     __table_args__ = (UniqueConstraint(method_id, tech),)
 
-    inst_method: Mapped["DetectionMethod"] = relationship(back_populates="technologies")
+    inst_method: Mapped["DetectionMethod"] = relationship(
+        back_populates="technologies",
+    )
 
-    selections: Mapped[List["Selection"]] = relationship(
+    selections: Mapped[list["Selection"]] = relationship(
         back_populates="inst_technology"
     )
-    datasets: Mapped[List["Dataset"]] = relationship(back_populates="inst_technology")
+    datasets: Mapped[list["Dataset"]] = relationship(
+        back_populates="inst_technology",
+    )
 
 
 class Taxonomy(Base):
-    """Taxonomic rank (up to phylum)."""
+    """Taxonomic rank, up to phylum (nomenclature)."""
 
     __tablename__ = "taxonomy"
 
-    id: Mapped[str] = mapped_column(String(8), primary_key=True, autoincrement=False)
+    id: Mapped[str] = mapped_column(
+        String(8),
+        primary_key=True,
+        autoincrement=False,
+    )
     domain: Mapped[str] = mapped_column(String(32), nullable=False)
     kingdom: Mapped[str] = mapped_column(String(32), nullable=True)
     phylum: Mapped[str] = mapped_column(String(32), nullable=True)
 
-    taxa: Mapped[List["Taxa"]] = relationship(back_populates="inst_taxonomy")
+    taxa: Mapped[list["Taxa"]] = relationship(back_populates="inst_taxonomy")
 
 
 class Taxa(Base):
-    """NCBI Taxonomy i.e. species records."""
+    """NCBI Taxonomy i.e. species records (nomenclature)."""
 
     __tablename__ = "ncbi_taxa"
 
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)  # NCBI Taxid
-    name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
-    short_name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
-    taxonomy_id: Mapped[int] = mapped_column(ForeignKey("taxonomy.id"), index=True)
+    id: Mapped[int] = mapped_column(
+        primary_key=True,
+        autoincrement=False,
+    )  # NCBI Taxon
+    name: Mapped[str] = mapped_column(
+        String(128),
+        nullable=False,
+        unique=True,
+    )
+    short_name: Mapped[str] = mapped_column(
+        String(128),
+        nullable=False,
+        unique=True,
+    )
+    taxonomy_id: Mapped[int] = mapped_column(
+        ForeignKey("taxonomy.id"),
+        index=True,
+    )
 
     inst_taxonomy: Mapped["Taxonomy"] = relationship(back_populates="taxa")
 
-    organisms: Mapped[List["Organism"]] = relationship(back_populates="inst_taxa")
-    assemblies: Mapped[List["Assembly"]] = relationship(back_populates="inst_taxa")
+    organisms: Mapped[list["Organism"]] = relationship(
+        back_populates="inst_taxa",
+    )
+    assemblies: Mapped[list["Assembly"]] = relationship(
+        back_populates="inst_taxa",
+    )
 
 
 class Organism(Base):
-    """Organism (cell, tissue, organ) per taxon."""
+    """Organism (cell, tissue, organ)."""
 
     __tablename__ = "organism"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    taxa_id: Mapped[int] = mapped_column(ForeignKey("ncbi_taxa.id"), index=True)
+    taxa_id: Mapped[int] = mapped_column(
+        ForeignKey("ncbi_taxa.id"),
+        index=True,
+    )
     cto: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
 
     __table_args__ = (UniqueConstraint(taxa_id, cto),)
 
     inst_taxa: Mapped["Taxa"] = relationship(back_populates="organisms")
 
-    selections: Mapped[List["Selection"]] = relationship(back_populates="inst_organism")
-    datasets: Mapped[List["Dataset"]] = relationship(back_populates="inst_organism")
+    selections: Mapped[list["Selection"]] = relationship(
+        back_populates="inst_organism",
+    )
+    datasets: Mapped[list["Dataset"]] = relationship(
+        back_populates="inst_organism",
+    )
 
 
 class Selection(Base):
@@ -180,12 +227,22 @@ class Selection(Base):
     modification_id: Mapped[int] = mapped_column(
         ForeignKey("modification.id"), index=True
     )
-    organism_id: Mapped[int] = mapped_column(ForeignKey("organism.id"), index=True)
-    technology_id: Mapped[int] = mapped_column(ForeignKey("technology.id"), index=True)
+    organism_id: Mapped[int] = mapped_column(
+        ForeignKey("organism.id"),
+        index=True,
+    )
+    technology_id: Mapped[int] = mapped_column(
+        ForeignKey("technology.id"),
+        index=True,
+    )
 
     __table_args__ = (
         Index(
-            "idx_select", "modification_id", "organism_id", "technology_id", unique=True
+            "idx_select",
+            "modification_id",
+            "organism_id",
+            "technology_id",
+            unique=True,
         ),
     )
 
@@ -195,7 +252,9 @@ class Selection(Base):
     inst_technology: Mapped["DetectionTechnology"] = relationship(
         back_populates="selections"
     )
-    inst_organism: Mapped["Organism"] = relationship(back_populates="selections")
+    inst_organism: Mapped["Organism"] = relationship(
+        back_populates="selections",
+    )
 
 
 class Assembly(Base):
@@ -206,7 +265,10 @@ class Assembly(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     alt_name: Mapped[str] = mapped_column(String(128), nullable=True)
-    taxa_id: Mapped[int] = mapped_column(ForeignKey("ncbi_taxa.id"), index=True)
+    taxa_id: Mapped[int] = mapped_column(
+        ForeignKey("ncbi_taxa.id"),
+        index=True,
+    )
     version: Mapped[str] = mapped_column(
         String(12), nullable=False
     )  # current is assembly_version.version_num
@@ -217,7 +279,7 @@ class Assembly(Base):
     )
 
     inst_taxa: Mapped["Taxa"] = relationship(back_populates="assemblies")
-    annotations: Mapped[List["Annotation"]] = relationship(
+    annotations: Mapped[list["Annotation"]] = relationship(
         back_populates="inst_assembly"
     )
 
@@ -229,24 +291,37 @@ class AssemblyVersion(Base):
 
     version_num: Mapped[str] = mapped_column(String(12), primary_key=True)
 
-    __table_args__ = (CheckConstraint("LENGTH(version_num) = 12", name="version"),)
+    __table_args__ = (
+        CheckConstraint(
+            "LENGTH(version_num) = 12",
+            name="version",
+        ),
+    )
 
 
 class Annotation(Base):
-    """Annotation."""
+    """Annotation releases."""
 
     __tablename__ = "annotation"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     release: Mapped[int] = mapped_column(nullable=False)
-    assembly_id: Mapped[int] = mapped_column(ForeignKey("assembly.id"), index=True)
+    assembly_id: Mapped[int] = mapped_column(
+        ForeignKey("assembly.id"),
+        index=True,
+    )
     source: Mapped[str] = mapped_column(String(128), nullable=False)
     version: Mapped[str] = mapped_column(
         String(12), nullable=False
     )  # current is annotation_version.version_num
 
     __table_args__ = (
-        UniqueConstraint(assembly_id, source, version, name="uq_annotation_asv"),
+        UniqueConstraint(
+            assembly_id,
+            source,
+            version,
+            name="uq_annotation_asv",
+        ),
         ForeignKeyConstraint(
             ["source", "release"],
             ["annotation_release.source", "annotation_release.release"],
@@ -255,23 +330,23 @@ class Annotation(Base):
         CheckConstraint("LENGTH(version) = 12", name="version"),
     )
 
-    inst_assembly: Mapped["Assembly"] = relationship(back_populates="annotations")
-    # composite FK is invisible from the ORM without this;
-    # one-way as nothing needs the annotations of a release
+    inst_assembly: Mapped["Assembly"] = relationship(
+        back_populates="annotations",
+    )
     inst_release: Mapped["AnnotationRelease"] = relationship(viewonly=True)
-    annotations: Mapped[List["GenomicAnnotation"]] = relationship(
+    annotations: Mapped[list["GenomicAnnotation"]] = relationship(
         back_populates="inst_annotation"
     )
 
 
 class AnnotationRelease(Base):
-    """Where a provider serves the data of one release."""
+    """Provider of annotation release."""
 
     __tablename__ = "annotation_release"
 
     source: Mapped[str] = mapped_column(String(128), primary_key=True)
     release: Mapped[int] = mapped_column(primary_key=True)
-    archive: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    archive: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
 class AnnotationVersion(Base):
@@ -281,7 +356,12 @@ class AnnotationVersion(Base):
 
     version_num: Mapped[str] = mapped_column(String(12), primary_key=True)
 
-    __table_args__ = (CheckConstraint("LENGTH(version_num) = 12", name="version"),)
+    __table_args__ = (
+        CheckConstraint(
+            "LENGTH(version_num) = 12",
+            name="version",
+        ),
+    )
 
 
 class GenomicAnnotation(Base):
@@ -291,29 +371,32 @@ class GenomicAnnotation(Base):
 
     id: Mapped[str] = mapped_column(
         String(128), primary_key=True, autoincrement=False
-    )  # Ensembl ID or GtRNAdb_id incl. organism
-    annotation_id: Mapped[int] = mapped_column(ForeignKey("annotation.id"), index=True)
+    )  # Ensembl ID or ...
+    annotation_id: Mapped[int] = mapped_column(
+        ForeignKey("annotation.id"),
+        index=True,
+    )
     name: Mapped[str] = mapped_column(
         String(128), nullable=True
-    )  # Ensembl gene name or GtRNAdb_id
+    )  # Ensembl gene name or ...
     biotype: Mapped[str] = mapped_column(
         String(255), nullable=True
-    )  # Ensembl gene biotype or tRNA
+    )  # Ensembl gene biotype or ...
 
     __table_args__ = (
         Index("idx_genomic", "annotation_id", "biotype", "name"),
         Index("idx_genomic_name", "annotation_id", "name"),
     )
 
-    inst_annotation: Mapped["Annotation"] = relationship(back_populates="annotations")
+    inst_annotation: Mapped["Annotation"] = relationship(
+        back_populates="annotations",
+    )
 
-    annotations: Mapped[List["DataAnnotation"]] = relationship(
+    annotations: Mapped[list["DataAnnotation"]] = relationship(
         back_populates="inst_genomic"
     )
 
 
-# for Project and Dataset, allow Optional (None in Python), but nullable=False (NOT NULL)
-# to instantiate class, assign later?
 class Project(Base):
     """Project metadata."""
 
@@ -323,7 +406,7 @@ class Project(Base):
         String(8), primary_key=True, autoincrement=False
     )  # SMID
     title: Mapped[str] = mapped_column(String(255), nullable=False)
-    summary: Mapped[str] = mapped_column(Text)  # TEXT ?
+    summary: Mapped[str] = mapped_column(Text)
     contact_id: Mapped[int] = mapped_column(
         ForeignKey("project_contact.id"), index=True
     )
@@ -334,11 +417,17 @@ class Project(Base):
 
     __table_args__ = (CheckConstraint("LENGTH(id) = 8", name="id"),)
 
-    inst_contact: Mapped["ProjectContact"] = relationship(back_populates="projects")
+    inst_contact: Mapped["ProjectContact"] = relationship(
+        back_populates="projects",
+    )
 
-    sources: Mapped[List["ProjectSource"]] = relationship(back_populates="inst_project")
-    datasets: Mapped[List["Dataset"]] = relationship(back_populates="inst_project")
-    selections: Mapped[List["ProjectSelection"]] = relationship(
+    sources: Mapped[list["ProjectSource"]] = relationship(
+        back_populates="inst_project",
+    )
+    datasets: Mapped[list["Dataset"]] = relationship(
+        back_populates="inst_project",
+    )
+    selections: Mapped[list["ProjectSelection"]] = relationship(
         back_populates="inst_project"
     )
 
@@ -350,10 +439,15 @@ class ProjectContact(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     contact_name: Mapped[str] = mapped_column(String(128), nullable=False)
-    contact_institution: Mapped[str] = mapped_column(String(255), nullable=False)
+    contact_institution: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
     contact_email: Mapped[str] = mapped_column(String(320), nullable=False)
 
-    projects: Mapped[List["Project"]] = relationship(back_populates="inst_contact")
+    projects: Mapped[list["Project"]] = relationship(
+        back_populates="inst_contact",
+    )
 
 
 class ProjectSource(Base):
@@ -365,8 +459,8 @@ class ProjectSource(Base):
     project_id: Mapped[str] = mapped_column(
         ForeignKey("project.id"), index=True
     )  # SMID
-    doi: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    pmid: Mapped[Optional[int]] = mapped_column(nullable=True)
+    doi: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    pmid: Mapped[int | None] = mapped_column(nullable=True)
 
     inst_project: Mapped["Project"] = relationship(back_populates="sources")
 
@@ -383,12 +477,21 @@ class ProjectSelection(Base):
     __tablename__ = "project_selection"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    project_id: Mapped[str] = mapped_column(ForeignKey("project.id"), index=True)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("project.id"),
+        index=True,
+    )
     modification_id: Mapped[int] = mapped_column(
         ForeignKey("modification.id"), index=True
     )
-    organism_id: Mapped[int] = mapped_column(ForeignKey("organism.id"), index=True)
-    technology_id: Mapped[int] = mapped_column(ForeignKey("technology.id"), index=True)
+    organism_id: Mapped[int] = mapped_column(
+        ForeignKey("organism.id"),
+        index=True,
+    )
+    technology_id: Mapped[int] = mapped_column(
+        ForeignKey("technology.id"),
+        index=True,
+    )
 
     __table_args__ = (
         Index(
@@ -415,15 +518,24 @@ class Dataset(Base):
     project_id: Mapped[str] = mapped_column(
         ForeignKey("project.id"), index=True
     )  # SMID
-    technology_id: Mapped[int] = mapped_column(ForeignKey("technology.id"), index=True)
-    organism_id: Mapped[int] = mapped_column(ForeignKey("organism.id"), index=True)
+    technology_id: Mapped[int] = mapped_column(
+        ForeignKey("technology.id"),
+        index=True,
+    )
+    organism_id: Mapped[int] = mapped_column(
+        ForeignKey("organism.id"),
+        index=True,
+    )
     date_added: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     # bedRMod header
     modification_type: Mapped[str] = mapped_column(
         String(32), nullable=False
-    )  # not an RNAType; currently only used to reconstruct the header on export
-    sequencing_platform: Mapped[str] = mapped_column(String(255), nullable=True)
+    )  # not an RNAType; only used to reconstruct the header on export!
+    sequencing_platform: Mapped[str] = mapped_column(
+        String(255),
+        nullable=True,
+    )
     basecalling: Mapped[str] = mapped_column(Text, nullable=True)
     bioinformatics_workflow: Mapped[str] = mapped_column(Text, nullable=True)
     experiment: Mapped[str] = mapped_column(Text, nullable=True)
@@ -437,10 +549,10 @@ class Dataset(Base):
     )
     inst_organism: Mapped["Organism"] = relationship(back_populates="datasets")
 
-    associations: Mapped[List["DatasetModificationAssociation"]] = relationship(
+    associations: Mapped[list["DatasetModificationAssociation"]] = relationship(
         back_populates="inst_dataset"
     )
-    datas: Mapped[List["Data"]] = relationship(back_populates="inst_dataset")
+    datas: Mapped[list["Data"]] = relationship(back_populates="inst_dataset")
 
 
 class Data(Base):
@@ -449,7 +561,10 @@ class Data(Base):
     __tablename__ = "data"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    dataset_id: Mapped[str] = mapped_column(ForeignKey("dataset.id"), index=True)
+    dataset_id: Mapped[str] = mapped_column(
+        ForeignKey("dataset.id"),
+        index=True,
+    )
     modification_id: Mapped[int] = mapped_column(
         ForeignKey("modification.id"), index=True
     )
@@ -489,13 +604,14 @@ class Data(Base):
         CheckConstraint("frequency <= 100", name="freq_max"),
     )
 
-    annotations: Mapped[List["DataAnnotation"]] = relationship(
+    annotations: Mapped[list["DataAnnotation"]] = relationship(
         back_populates="inst_data"
     )
 
     inst_dataset: Mapped["Dataset"] = relationship(back_populates="datas")
-    inst_modification: Mapped["Modification"] = relationship(back_populates="datas")
-    # inst_modomics: Mapped["Modomics"] = relationship(back_populates="datas")
+    inst_modification: Mapped["Modification"] = relationship(
+        back_populates="datas",
+    )
 
 
 class DatasetModificationAssociation(Base):
@@ -504,14 +620,26 @@ class DatasetModificationAssociation(Base):
     __tablename__ = "dataset_modification_association"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    dataset_id: Mapped[str] = mapped_column(ForeignKey("dataset.id"), index=True)
+    dataset_id: Mapped[str] = mapped_column(
+        ForeignKey("dataset.id"),
+        index=True,
+    )
     modification_id: Mapped[int] = mapped_column(
         ForeignKey("modification.id"), index=True
     )
 
-    __table_args__ = (Index("idx_assoc", "dataset_id", "modification_id", unique=True),)
+    __table_args__ = (
+        Index(
+            "idx_assoc",
+            "dataset_id",
+            "modification_id",
+            unique=True,
+        ),
+    )
 
-    inst_dataset: Mapped["Dataset"] = relationship(back_populates="associations")
+    inst_dataset: Mapped["Dataset"] = relationship(
+        back_populates="associations",
+    )
     inst_modification: Mapped["Modification"] = relationship(
         back_populates="associations"
     )
@@ -527,9 +655,12 @@ class DataAnnotation(Base):
     gene_id: Mapped[str] = mapped_column(
         ForeignKey("genomic_annotation.id"), index=True
     )
-    feature: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    feature: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        index=True,
+    )
 
-    # __table_args__ = (Index("idx_data_ann", "data_id", "gene_id"),)
     __table_args__ = (UniqueConstraint(data_id, gene_id, feature),)
 
     inst_genomic: Mapped["GenomicAnnotation"] = relationship(
@@ -560,7 +691,10 @@ class BamFile(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     original_file_name: Mapped[str] = mapped_column(String(1024))
     storage_file_name: Mapped[str] = mapped_column(String(256), unique=True)
-    dataset_id: Mapped[str] = mapped_column(ForeignKey("dataset.id"), index=True)
+    dataset_id: Mapped[str] = mapped_column(
+        ForeignKey("dataset.id"),
+        index=True,
+    )
 
 
 class UserProjectAssociation(Base):
@@ -570,6 +704,9 @@ class UserProjectAssociation(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
-    project_id: Mapped[str] = mapped_column(ForeignKey("project.id"), index=True)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("project.id"),
+        index=True,
+    )
 
     __table_args__ = (UniqueConstraint(user_id, project_id),)

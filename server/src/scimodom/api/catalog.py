@@ -11,7 +11,10 @@ from scimodom.api.helpers import (
     parse_valid_rna_type,
 )
 from scimodom.services.annotation import get_annotation_service
-from scimodom.services.assembly import get_assembly_service
+from scimodom.services.assembly import (
+    AssemblyNotFoundError,
+    get_assembly_service,
+)
 from scimodom.services.gene import get_gene_service
 from scimodom.services.selection import get_selection_service
 from scimodom.services.utilities import get_utilities_service
@@ -101,7 +104,7 @@ def get_chroms():
         return get_assembly_service().get_chroms(taxa_id)
     except ClientResponseException as exc:
         return exc.response_tuple
-    except NoResultFound:
+    except AssemblyNotFoundError:
         return create_error_response(
             404,
             f"No chrom data for taxaId '{taxa_id}' (1)",

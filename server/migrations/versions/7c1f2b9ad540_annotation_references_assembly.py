@@ -1,31 +1,6 @@
-"""annotation_references_assembly
-
-An annotation is a set of features in the coordinate system of an
-assembly, but `annotation` only referenced a taxa. Which assembly an
-annotation belonged to was carried by the file system: the release
-directory was built under the name of whichever assembly was current
-when the path was constructed, so bumping `assembly_version` silently
-moved existing annotations onto the new assembly.
-
-Reference the assembly instead, and drop `taxa_id`, which is reached
-through it. The backfill is unambiguous while there is one current
-assembly per taxa; it stops being so once an upgrade introduces a
-second generation.
-
-`annotation_release` records where a provider serves the data of one
-release. Ensembl publishes the mapping of a release onto its archive
-as an HTML list only, so it cannot be derived.
-
-Revision ID: 7c1f2b9ad540
-Revises: b39760c14af1
-Create Date: 2026-11-20 09:12:44.108233
-
-"""
 from alembic import op
 import sqlalchemy as sa
 
-
-# revision identifiers, used by Alembic.
 revision = "7c1f2b9ad540"
 down_revision = "b39760c14af1"
 branch_labels = None
@@ -33,9 +8,7 @@ depends_on = None
 
 
 # Ensembl archives, cf. https://www.ensembl.org/info/website/archives/
-# Only needed to backfill `annotation_release` for the releases already
-# in the database; afterwards the mapping is seeded and maintained in
-# `annotation_release.csv`.
+# Only needed to temporarily backfill `annotation_release`
 ENSEMBL_ARCHIVES = {
     105: "dec2021",
     106: "apr2022",
@@ -65,9 +38,6 @@ def upgrade() -> None:
         ),
     )
 
-    # backfill: one row per release already in use. An Ensembl release
-    # does have an archive, so not knowing it is a gap worth stopping
-    # for; another provider may genuinely have none, and gets a null.
     in_use = bind.execute(
         sa.text("SELECT DISTINCT source, `release` FROM annotation")
     ).fetchall()
@@ -155,9 +125,7 @@ def upgrade() -> None:
 
     # one annotation per assembly, source and generation. The release
     # is deliberately not part of the key: two releases of the same
-    # source must not both be current on the same assembly, which
-    # nothing but an upgrade remembering to retire the old row would
-    # otherwise prevent.
+    # source must not both be current on the same assembly
     duplicated = bind.execute(
         sa.text(
             """

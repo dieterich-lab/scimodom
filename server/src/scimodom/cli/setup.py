@@ -35,6 +35,9 @@ def upsert(yes: bool, traceback: bool, filename: tuple[str, ...]):
     The command is idempotent. It must be run after the database schema
     was created or upgraded, and whenever the import files change.
     The app does not do this on startup.
+
+    CAUTION: for rows that were later modified on purpose, it's not a no-op,
+    it's a revert!
     """
     try:
         setup_service = get_setup_service()

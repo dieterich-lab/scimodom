@@ -47,8 +47,8 @@ const emptyMessage = computed(() =>
 )
 
 // where the records of this search are browsed at the source, for
-// the release they were annotated with. Resolved once per search
-// and not per row: every row of a search shares it
+// the release they were annotated with, resolved once per search
+// and not per row
 const browseUrl = ref<string | null>(null)
 
 watch(

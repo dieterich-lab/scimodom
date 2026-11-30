@@ -4,6 +4,7 @@ from flask import Flask
 from sqlalchemy.exc import NoResultFound
 
 from scimodom.api.catalog import catalog_api
+from scimodom.services.assembly import AssemblyNotFoundError
 
 
 @pytest.fixture
@@ -49,7 +50,7 @@ def test_get_features(test_client, mocker):
 @pytest.mark.parametrize(
     "error,index",
     [
-        (NoResultFound, 1),
+        (AssemblyNotFoundError, 1),
         (FileNotFoundError, 2),
     ],
 )

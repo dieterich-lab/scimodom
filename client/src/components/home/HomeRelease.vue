@@ -13,17 +13,10 @@ import { formatAssemblies, formatReleases } from '@/utils/annotation'
 const dialogState = useDialogState()
 const sites = ref()
 const datasets = ref()
-// the counts change with every upload, the reference data does not:
-// the former are fetched, the latter comes from the cache
 const annotations = ref<readonly Annotation[]>([])
 const taxaIdsWithData = ref<ReadonlySet<number>>(new Set())
 
-// const assemblies = computed(() => formatAssemblies(annotations.value))
-// const releases = computed(() => formatReleases(annotations.value))
-// the sentence is scoped by the counts above it, so it must name
-// the organisms that contribute to them, not every organism
-// installed: a selection exists only once a dataset was uploaded,
-// cf. DatasetService
+// sentence is scoped by "selections"
 const contributing = computed(() =>
   annotations.value.filter((x) => taxaIdsWithData.value.has(x.taxa_id))
 )
@@ -37,8 +30,6 @@ onMounted(() => {
       datasets.value = datasetCount.count
     })
     .catch((e) => trashRequestErrors(e))
-  // the sentence reads without it, so a failure here must not take
-  // the counts with it
   Promise.all([annotationCache.getData(), taxaSelectionCache.getData()])
     .then(([installed, withData]) => {
       annotations.value = installed

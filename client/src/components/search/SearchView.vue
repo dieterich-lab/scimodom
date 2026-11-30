@@ -32,11 +32,7 @@ const searchParameters = ref<SearchParameters | DummySearchParameters>(DUMMY_SEA
 const confirmedSearchParameters = ref<SearchParameters | null>(null)
 const queryRevision = ref<number>(0)
 
-// the results link out to the annotation source; warming the cache
-// while the form is being filled in means the links are there on
-// the first paint of the results, and resolved once rather than
-// per row. A failure leaves the records unlinked, which is not
-// worth interrupting the search for
+// "warming" the annotation cache; a failure leaves the records unlinked, cf. SearchResults
 onMounted(() => annotationCache.getData().catch((e) => trashRequestErrors(e)))
 
 function updatePrimaryParameters(params: PrimarySearchParameters | null) {

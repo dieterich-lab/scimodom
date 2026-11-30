@@ -166,6 +166,10 @@ def migrate_manifest(
 
     try:
         path = assembly_service.migrate_manifest(taxa_id, release, archive)
+    except AssemblyNotFoundError as exc:
+        raise CliResponseException(
+            f"No current assembly for taxon '{taxa_id}'",
+        ) from exc
     except FileNotFoundError as exc:
         raise CliResponseException(
             f"No legacy assembly files for taxon '{taxa_id}'. {exc}"

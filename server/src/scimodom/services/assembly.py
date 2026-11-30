@@ -205,12 +205,11 @@ class AssemblyService:
         """Get the content of `CHROM file` for the current version.
 
         :param taxa_id: NCBI taxon
+        :raise AssemblyNotFoundError: If no current assembly
         :return: chromosome names and their size
         """
         chroms = []
-        with self._file_service.open_assembly_file(
-            taxa_id, AssemblyFileType.CHROM
-        ) as fh:
+        with self._open_assembly_file(taxa_id, AssemblyFileType.CHROM) as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
@@ -393,19 +392,19 @@ class AssemblyService:
         :param taxa_id: Taxonomy ID
         :param release: Release the existing files were obtained from
         :param archive: Archive the existing files were obtained from
+        :raise AssemblyNotFoundError: If no current assembly
         :raise FileNotFoundError: If info.json is missing
         :raise FileExistsError: If a manifest already exists
         :return: Path to the manifest
         """
-        with self._file_service.open_assembly_file(
-            taxa_id, AssemblyFileType.INFO
-        ) as fp:
-            assembly_info = json.load(fp)
+        with self._open_assembly_file(taxa_id, AssemblyFileType.INFO) as fh:
+            assembly_info = json.load(fh)
         try:
-            with self._file_service.open_assembly_file(
-                taxa_id, AssemblyFileType.RELEASE
-            ) as fp:
-                data_release_response = json.load(fp)
+            with self._open_assembly_file(
+                taxa_id,
+                AssemblyFileType.RELEASE,
+            ) as fh:
+                data_release_response = json.load(fh)
         except FileNotFoundError:
             data_release_response = None
 
@@ -557,10 +556,11 @@ class AssemblyService:
 
     def _read_manifest(self, taxa_id: int) -> dict:
         try:
-            with self._file_service.open_assembly_file(
-                taxa_id, AssemblyFileType.MANIFEST
-            ) as fp:
-                return json.load(fp)
+            with self._open_assembly_file(
+                taxa_id,
+                AssemblyFileType.MANIFEST,
+            ) as fh:
+                return json.load(fh)
         except FileNotFoundError as exc:
             raise AssemblyManifestNotFoundError(
                 f"No manifest for organism '{taxa_id}'"
@@ -590,7 +590,7 @@ class AssemblyService:
         try:
             manifest = self._read_manifest(taxa_id)
         # not installed or not migrated
-        except AssemblyManifestNotFoundError:
+        except (AssemblyNotFoundError, AssemblyManifestNotFoundError):
             return None
         return {
             "provider": get_provider(manifest),
@@ -600,6 +600,19 @@ class AssemblyService:
 
     def _get_installed_release(self, taxa_id: int) -> int:
         return get_release(self._read_manifest(taxa_id))
+
+    def _open_assembly_file(
+        self,
+        taxa_id: int,
+        file_type: AssemblyFileType,
+    ) -> TextIO:
+        # handle FileService NoResultFound
+        try:
+            return self._file_service.open_assembly_file(taxa_id, file_type)
+        except NoResultFound as exc:
+            raise AssemblyNotFoundError(
+                f"No current assembly for taxon '{taxa_id}'."
+            ) from exc
 
 
 def _is_not_found(exc: HTTPError) -> bool:

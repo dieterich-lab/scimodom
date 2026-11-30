@@ -1,11 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-// browseUrl is the page of the annotation source for the release
-// the records were annotated with, cf. services/annotation. Null
-// while it is being resolved, or if the source serves no browsable
-// page: the position is then shown unlinked rather than pointing
-// at a release it does not belong to.
+// browseUrl is null while being resolved, or if the source serves no browsable page
+// the position is then shown unlinked
 const props = defineProps<{
   browseUrl: string | null
   chrom: string

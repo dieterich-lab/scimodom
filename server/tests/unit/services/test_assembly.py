@@ -104,6 +104,8 @@ class MockFileService:
         self.existing_assemblies: list[tuple[int, str]] = []
         self.deleted_assemblies: list[tuple[int, str]] = []
 
+    taxa_without_current_assembly: set[int] = set()
+
     @staticmethod
     def open_file_for_reading(path: str) -> str:
         return path
@@ -147,6 +149,8 @@ class MockFileService:
     ) -> StringIO | BytesIO:
         if AssemblyFileType.is_chain(file_type) or AssemblyFileType.is_fasta(file_type):
             raise NotImplementedError()
+        if taxa_id in self.taxa_without_current_assembly:
+            raise NoResultFound()
         name = self.get_assembly_file_path(taxa_id, file_type).as_posix()
         try:
             file = self.opened_files_by_name[name]
@@ -934,3 +938,40 @@ def test_get_assemblies_reads_one_manifest_per_organism(
     catalog = service.get_assemblies()
     assert len(catalog) == 3
     assert spy.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda service: service.get_chroms(9606),
+        lambda service: service._read_manifest(9606),
+        lambda service: service._get_installed_release(9606),
+        lambda service: service.get_coord_system_versions(9606),
+        lambda service: service.migrate_manifest(9606, 110, "jul2023"),
+    ],
+)
+def test_assembly_file_without_current_assembly(call, Session, file_service, setup):
+    # file service resolves paths; a NoResultFound from a query
+    # would otherwise escape every one of these
+    file_service.taxa_without_current_assembly = {9606}
+    service = _get_assembly_service(Session, file_service)
+    with pytest.raises(AssemblyNotFoundError) as exc:
+        call(service)
+    assert str(exc.value) == "No current assembly for taxon '9606'."
+
+
+def test_get_assemblies_without_current_assembly(Session, file_service, setup):
+    # one organism without a current assembly must not fail the
+    # whole catalog, cf. GET /catalogs/assemblies
+    file_service.taxa_without_current_assembly = {9606}
+    file_service.opened_files_by_name["/data/assembly/10090/manifest.json"] = StringIO(
+        MANIFEST
+    )
+    service = _get_assembly_service(Session, file_service)
+    assert [
+        (row["name"], row["source"] is None) for row in service.get_assemblies()
+    ] == [
+        ("GRCh37", True),
+        ("GRCh38", True),
+        ("GRCm38", False),
+    ]

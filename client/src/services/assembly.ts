@@ -1,24 +1,12 @@
 import { type DialogStateStore } from '@/stores/DialogState'
 import { handleRequestWithErrorReporting, HTTP } from '@/services/API'
 
-/**
- * What an assembly was installed from, null if it is not known:
- * any assembly that is not current, and any current assembly
- * installed before the manifest existed.
- */
 interface AssemblySource {
   provider: string
   release: number
   archive: string | null
 }
 
-/**
- * An installed assembly, cf. GET /catalogs/assemblies.
- *
- * NOTE: every assembly of the organism is reported, including those
- * kept only to lift over from, which is what `current`
- * distinguishes. A dataset may be uploaded for any of them.
- */
 interface Assembly {
   id: number
   name: string

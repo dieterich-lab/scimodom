@@ -197,7 +197,7 @@ def add_dataset(
 @click.option("--yes", is_flag=True, help="Confirm the action without prompting")
 @click.option("--traceback", is_flag=True, help="Show traceback")
 @click.argument(
-    "request_uuid",
+    "request-uuid",
     type=click.STRING,
     help=(
         "The name (w/o extension) of a project template, "
@@ -205,7 +205,7 @@ def add_dataset(
     ),
 )
 @click.argument(
-    "input_directory",
+    "input-directory",
     type=click.Path(exists=True, file_okay=False, resolve_path=True),
     help="Directory with bedRMod (EU-formatted) files",
 )
