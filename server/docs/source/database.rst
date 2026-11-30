@@ -28,11 +28,11 @@ created. The project is not immediately available; the request template must fir
 
 .. admonition:: For maintainers
 
-   Project templates can be created from a CSV file using the CLI command ``flask metadata``. The actual project creation and
+   Project templates can be created from a CSV file using the CLI command ``flask project create-template``. The actual project creation and
    user-project association are also handled by ``flask`` commands, see `Flask CLI Project and data management <https://dieterich-lab.github.io/scimodom/flask.html#project-and-data-management>`_ for details.
 
-Each project is assigned a **Sci-ModoM** identifier or **SMID**. This identifier is permanent. Once a project is created, you are associated
-with the newly created project, and you can see it under *User menu* > *Settings*. You are then allowed to upload dataset (bedRMod) and to attach BAM files to a dataset.
+Each project is assigned a **Sci-ModoM** identifier or **SMID**. This identifier is permanent. Once a project is created, a user is associated
+with the newly created project, and can see it under *User menu* > *Settings*. Users are then allowed to upload dataset (bedRMod) and to attach BAM files to a dataset.
 
 Project template
 """"""""""""""""
@@ -74,8 +74,13 @@ In the background, the following standard template is created:
         ]
     }
 
-``"external_sources": []`` and ``"date_published": null`` are allowed (no public sources). If there is at least one source, one of DOI or PMID must be defined, *i.e.* they cannot be both ``"doi": null`` and ``"pmid": null``. DOI format includes only the prefix and suffix, without the doi.org proxy server. ``"metadata"`` is a list of entries with at least one entry. All keys are required, ``"assembly_id"`` and ``"note"`` are optional. Each ``"metadata"`` entry provides information for a given dataset (bedRMod file). A single dataset may also require two or more entries for ``metadata`` *e.g.* if two or more modifications are given in the same bedRMod file. The combinations of modification, organism, and technology given in ``metadata`` are the *selections* of the project: a dataset can only be added to the project for one of these combinations (additional selections can be added by the system administrator).
+``"external_sources": []`` and ``"date_published": null`` are allowed (no public sources). If there is at least one source, one of DOI or PMID must be defined, *i.e.* they cannot be both ``"doi": null`` and ``"pmid": null``. DOI format includes only the prefix and suffix, without the doi.org proxy server. ``"metadata"`` is a list of entries with at least one entry. All keys are required, ``"assembly_id"`` and ``"note"`` are optional. Each ``"metadata"`` entry provides information for a given dataset (bedRMod file). A single dataset may also require two or more entries for ``metadata`` *e.g.* if two or more modifications are given in the same bedRMod file.
 
+
+.. admonition:: For maintainers
+
+   The combinations of modification, organism, and technology given in ``metadata`` are the *selections* of the project: a dataset can only be
+   added to the project for one of these combinations (additional selections can be added using the CLI command ``flask project add-selection``).
 
 Dataset upload
 ^^^^^^^^^^^^^^

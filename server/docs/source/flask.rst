@@ -32,11 +32,12 @@ The command ``flask setup upsert [FILE_NAME]...`` performs an ``INSERT... ON DUP
         "method.csv": DetectionMethod,
     }
 
-.. important::
+.. caution::
 
    The order is load-bearing: a table must come after the tables it references. *annotation.csv* references both
-   *assembly.csv* and *annotation_release.csv*.
-
+   *assembly.csv* and *annotation_release.csv*. Also note that for rows that are later intentionally modified, it's not a no-op,
+   it's a revert, *e.g.* ``run_flask`` call ``flask setup upsert --yes`` on every container start, so any divergence between a
+   seeded row and the database gets undone on the next restart.
 
 These files provide seed data to populate the database, establishing a standard terminology for the application. They must exist and be located under ``IMPORT_PATH`` (development) or ``HOST_IMPORT_DIR`` (production). By default, this path is located under *server/import*, and can be specified in the environment file. The import format is *CSV*, and the header must match the column names (including *id*) from each of the corresponding database table.
 

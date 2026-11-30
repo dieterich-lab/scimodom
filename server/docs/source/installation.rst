@@ -22,7 +22,7 @@ Modification data is organised into projects and datasets, and must be formatted
 Dependencies
 ^^^^^^^^^^^^
 
-Sci-ModoM depends on `Bedtools <https://bedtools.readthedocs.io/en/latest/>`_ v2.31.0. There is nothing to do for production. The version is specified in the `Dockerfile <https://github.com/dieterich-lab/scimodom/blob/master/docker/app_container/Dockerfile>`_. For development, it is recommended to use `pre-compiled binaries <https://bedtools.readthedocs.io/en/latest/content/installation.html#downloading-a-pre-compiled-binary>`_ with the correct version number.
+Sci-ModoM depends on `Bedtools <https://bedtools.readthedocs.io/en/latest/>`_ v2.31.1. There is nothing to do for production. The version is specified in the `Dockerfile <https://github.com/dieterich-lab/scimodom/blob/master/docker/app_container/Dockerfile>`_. For development, it is recommended to use `pre-compiled binaries <https://bedtools.readthedocs.io/en/latest/content/installation.html#downloading-a-pre-compiled-binary>`_ with the correct version number. In Debian 13 (Trixie), bedtools is also available in the official repositories as version 2.31.1.
 
 Production setup
 ----------------
@@ -58,8 +58,8 @@ Create a Python3 virtual environment and activate it:
 
 .. code-block:: bash
 
-  python3 -m venv ~/.virtualenvs/scimodom
-  source ~/.virtualenvs/scimodom/bin/activate
+  python3 -m venv ~/.venv/scimodom
+  source ~/.venv/scimodom/bin/activate
 
 Get the source code and install:
 
@@ -221,7 +221,7 @@ The OpenAPI specs are hand-written fragments in *server/docs/source/openapi*. ``
 
 **Server (Python) tests**
 
-The tests are grouped by structural hierarchy and functional type, with the exception of API and CLI tests. The API tests include *contract tests* (*_schema.py*): ``openapi-core`` validates each 2** response against the merged specs.
+The tests are grouped by structural hierarchy and functional type, with the exception of API and CLI tests. The API tests include *contract tests* (*_schema.py*): ``openapi-core`` validates each 2XX response against the merged specs.
 
 To execute the tests, run under the *server* directory:
 
@@ -229,11 +229,11 @@ To execute the tests, run under the *server* directory:
 
   pytest tests
 
-The backend contract tests fail if the merged specs look older than the fragments (an mtime check that can false-alarm; re-generate the docs if this ever happens). To run the deselected test that validates assembly creation, use the ``-m network`` flag. This test takes several minutes to complete relies on successful download from Ensembl.
+The backend contract tests fail if the merged specs look older than the fragments (an mtime check that can false-alarm; re-generate the docs if this ever happens). To run the deselected test that validates assembly creation, use the ``-m network`` flag. This test takes several minutes to complete as it relies on successful download from Ensembl.
 
 **Client tests**
 
-``npm run test:unit`` cover the services and utils; ``npm run test:openapi`` generates TypeScript types from the merged specs with ``openapi-typescript`` into git-ignored *tests/api/.schemas*. The *contract.test-d.ts* file is then type-checked against the hand-written interfaces (vitest does not run *.test-d.ts files, so CI must run type-check). The frontend generation fails if *_include* is missing (re-generate the docs if this ever happens).
+``npm run test:unit`` cover the services and utils; ``npm run test:openapi`` generates TypeScript types from the merged specs with ``openapi-typescript`` into git-ignored *tests/api/.schemas*. The *contract.test-d.ts* file is then type-checked against the hand-written interfaces (vitest does not run *.test-d.ts files*, so CI must run type-check). The frontend generation fails if *_include* is missing (re-generate the docs if this ever happens).
 
 **Know limitations**
 
@@ -246,7 +246,7 @@ The backend contract tests fail if the merged specs look older than the fragment
 Test automation
 """""""""""""""
 
-The Bedtools version is specified in the `Jenkinsfile <https://github.com/dieterich-lab/scimodom/blob/master/Jenkinsfile>`_.
+The `Jenkinsfile <https://github.com/dieterich-lab/scimodom/blob/master/Jenkinsfile>`_ is self-explanatory.
 
 Documentation
 """""""""""""
