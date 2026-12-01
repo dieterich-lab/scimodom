@@ -4,6 +4,7 @@ import click
 from flask import Blueprint
 
 from scimodom.cli.helpers import (
+    audited,
     DOCS_URL,
     CliResponseException,
     confirm,
@@ -116,6 +117,7 @@ def add_assembly(
     epilog=EPILOG,
 )
 @register_cli_errors
+@audited("assembly.migrate-manifest")
 @click.option(
     "--yes",
     is_flag=True,
