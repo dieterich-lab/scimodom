@@ -1,6 +1,5 @@
 """Remote access to Ensembl for assembly data."""
 
-import re
 from functools import cache
 from posixpath import join as urljoin
 from typing import Any, ClassVar
@@ -18,9 +17,6 @@ class EnsemblAssemblyClient:
 
     :param web_service: The web service
     """
-
-    # ENS[3-letter species code]<feature type: G|T|P|E...><11 digits>[.version]
-    _STABLE_ID = re.compile(r"^(ENS(?:[A-Z]{3})?)[A-Z]\d{11}(?:\.\d+)?$")
 
     TOP_LEVEL_COORD_SYSTEMS: ClassVar[list[str]] = [
         "chromosome",
@@ -75,21 +71,6 @@ class EnsemblAssemblyClient:
             return None
         base = Ensembl.ARCHIVE.value(archive=archive)
         return f"{base}/{cls.get_organism_web_name(organism)}"
-
-    @classmethod
-    def get_ensembl_prefix(cls, gene_id: str) -> str:
-        """Extract the prefix of an Ensembl stable identifier.
-
-        Include the species code.
-
-        :param gene_id: Ensembl stable identifier, optionally with version
-        :raise ValueError: If not an Ensembl stable ID.
-        :return: The prefix
-        """
-        match = cls._STABLE_ID.match(gene_id)
-        if match is None:
-            raise ValueError(f"Not an Ensembl stable identifier: '{gene_id}'")
-        return match.group(1)
 
     # REST
 

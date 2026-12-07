@@ -6,6 +6,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar
 
+from sqlalchemy import select
+
 from scimodom.database.buffer import InsertBuffer
 from scimodom.database.models import (
     Annotation,
@@ -17,6 +19,10 @@ from scimodom.services.ensembl import EnsemblAssemblyClient
 from scimodom.utils.specs.enums import AnnotationSource, AssemblyFileType
 
 logger = logging.getLogger(__name__)
+
+
+class IntergenicIdError(Exception):
+    """The intergenic sentinel of an annotation is missing or ambiguous."""
 
 
 class EnsemblAnnotationService(GenericAnnotationService):
@@ -65,6 +71,36 @@ class EnsemblAnnotationService(GenericAnnotationService):
             taxa_id,
             self.ANNOTATION_SOURCE,
         )
+
+    def get_intergenic_id(self, annotation: Annotation) -> str:
+        """Retrieve the identifier of the intergenic sentinel of an
+        annotation, as stored in GenomicAnnotation.
+
+        The sentinel is read rather than derived from gene identifiers,
+        so that the name in use is kept, whatever the identifier format.
+
+        :param annotation: Annotation instance
+        :raise IntergenicIdError: If there is not exactly one sentinel
+        :return: Sentinel identifier e.g. "ENSIntergenic"
+        """
+        intergenic_feature = self.FEATURES["extended"]["intergenic"]
+        gene_ids = (
+            self._session.execute(
+                select(GenomicAnnotation.id).where(
+                    GenomicAnnotation.annotation_id == annotation.id,
+                    GenomicAnnotation.name.is_(None),
+                    GenomicAnnotation.id.endswith(intergenic_feature),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if len(gene_ids) != 1:
+            raise IntergenicIdError(
+                f"Expected one intergenic sentinel for annotation "
+                f"'{annotation.id}', found {len(gene_ids)}: {gene_ids}."
+            )
+        return gene_ids[0]
 
     def get_annotations(
         self,
@@ -160,7 +196,7 @@ class EnsemblAnnotationService(GenericAnnotationService):
 
         features = {**self.FEATURES["conventional"], **self.FEATURES["extended"]}
         annotated_records = self._bedtools_service.annotate_data_using_ensembl(
-            release_path, features, records
+            release_path, features, records, self.get_intergenic_id(annotation)
         )
         with InsertBuffer[DataAnnotation](self._session) as buffer:
             for record in annotated_records:

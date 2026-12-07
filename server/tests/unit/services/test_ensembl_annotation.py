@@ -13,6 +13,7 @@ from scimodom.database.models import (
 from scimodom.services.annotation import (
     EnsemblAnnotationService,
     AnnotationNotFoundError,
+    IntergenicIdError,
 )
 from scimodom.services.ensembl import EnsemblAssemblyClient
 from tests.mocks.web import MockWebService
@@ -34,11 +35,13 @@ class MockBedToolsService:
     def ensembl_to_bed_features(self, annotation_path, chrom_file, features):  # noqa
         pass
 
-    def annotate_data_using_ensembl(self, annotation_path, features, records):  # noqa
+    def annotate_data_using_ensembl(
+        self, annotation_path, features, records, intergenic_id
+    ):  # noqa
         pass
 
     def get_ensembl_annotation_records(
-        self, annotation_path, annotation_id, intergenic_feature
+        self, annotation_path, annotation_id, intergenic_feature, intergenic_id=None
     ):  # noqa
         pass
 
@@ -169,6 +172,46 @@ def test_has_records(Session, setup, mocker):
     service = _get_ensembl_annotation_service(Session)
     annotation = service.get_current(9606)
     assert service._has_records(annotation)
+
+
+def test_get_intergenic_id(Session, setup, mocker):
+    with Session() as session, session.begin():
+        session.add_all(
+            [
+                GenomicAnnotation(
+                    id="ENSG00000000001",
+                    annotation_id=1,
+                    name="A",
+                    biotype="protein_coding",
+                ),
+                GenomicAnnotation(id="FBgIntergenic", annotation_id=1),
+            ]
+        )
+    service = _get_ensembl_annotation_service(Session)
+    annotation = service.get_current(9606)
+    # the stored name is kept, whatever the gene identifiers
+    assert service.get_intergenic_id(annotation) == "FBgIntergenic"
+
+
+def test_get_intergenic_id_missing(Session, setup, mocker):
+    service = _get_ensembl_annotation_service(Session)
+    annotation = service.get_current(9606)
+    with pytest.raises(IntergenicIdError, match="found 0"):
+        service.get_intergenic_id(annotation)
+
+
+def test_get_intergenic_id_ambiguous(Session, setup, mocker):
+    with Session() as session, session.begin():
+        session.add_all(
+            [
+                GenomicAnnotation(id="ENSIntergenic", annotation_id=1),
+                GenomicAnnotation(id="ENSMUSIntergenic", annotation_id=1),
+            ]
+        )
+    service = _get_ensembl_annotation_service(Session)
+    annotation = service.get_current(9606)
+    with pytest.raises(IntergenicIdError, match="found 2"):
+        service.get_intergenic_id(annotation)
 
 
 def test_has_records_is_false_without_them(Session, setup, mocker):

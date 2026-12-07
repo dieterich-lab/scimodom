@@ -12,12 +12,14 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Liftover of thick coordinates :issue:`122`
 - Add unique constraint to data records
 - OverflowError :issue:`180`
+- Annotation of organisms whose gene identifiers are imported by Ensembl (FlyBase, WormBase)
 
 **Changed**
 
 - Update to euf-specs v2 :issue:`167`, :issue:`175`
 - Database migration :issue:`167`
 - Display of missing coverage and frequency for BED6
+- Gene identifiers of an annotation are validated against known formats; the intergenic sentinel is read from the database :issue:`157`
 
 **Added**
 

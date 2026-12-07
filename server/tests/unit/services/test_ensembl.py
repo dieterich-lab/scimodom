@@ -34,26 +34,6 @@ def client(mocker):
     )
 
 
-@pytest.mark.parametrize(
-    "gene_id, expected",
-    [
-        ("ENSG00000139618", "ENS"),
-        ("ENSG00000139618.5", "ENS"),
-        ("ENST00000380152", "ENS"),
-        ("ENSMUSG00000017167", "ENSMUS"),
-        ("ENSDARG00000000001", "ENSDAR"),
-    ],
-)
-def test_get_ensembl_prefix(gene_id, expected):
-    assert EnsemblAssemblyClient.get_ensembl_prefix(gene_id) == expected
-
-
-@pytest.mark.parametrize("gene_id", ["", "foo", "ENSG1", "ENSG00000139618x"])
-def test_get_ensembl_prefix_fail(gene_id):
-    with pytest.raises(ValueError, match="Not an Ensembl stable identifier"):
-        EnsemblAssemblyClient.get_ensembl_prefix(gene_id)
-
-
 def test_organism_url_name():
     assert (
         EnsemblAssemblyClient.get_organism_url_name("Homo  Sapiens") == "homo_sapiens"

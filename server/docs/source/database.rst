@@ -167,6 +167,9 @@ Available annotations are grouped into an ``annotation_version``, which defines 
 How does it work?
 
 * Upon creation of a new annotation, features (Exon, CDS, 3'UTR, 5'UTR, introns, and intergenic regions) are extracted and written to disk. The ``genomic_annotation`` table is updated.
+  All gene identifiers must share one known format and prefix (Ensembl, or FlyBase and WormBase as imported by Ensembl, cf. ``scimodom.utils.specs.geneids``), otherwise the annotation is not created.
+  Intergenic regions are recorded under one *sentinel* gene per annotation, named after that prefix *e.g.* ``ENSIntergenic``, ``ENSMUSIntergenic``, ``FBgIntergenic``.
+  Data records are annotated with the sentinel stored in ``genomic_annotation``, it is not derived again.
 
 * During data upload, records are annotated *on the fly* to ``data_annotation``. A given modification can thus be annotated *e.g.* as Exon,
   3'UTR, and CDS, possibly with different ``gene_name`` or ``gene_id``, resulting in more than one entry in ``data_annotation``.
