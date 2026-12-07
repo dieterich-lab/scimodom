@@ -13,6 +13,7 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Add unique constraint to data records
 - OverflowError :issue:`180`
 - Annotation of organisms whose gene identifiers are imported by Ensembl (FlyBase, WormBase)
+- Explicit assembly name ignored for assembly files other than chain files
 
 **Changed**
 

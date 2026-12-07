@@ -519,29 +519,41 @@ class FileService:
         file_type: AssemblyFileType,
         assembly_name: str | None = None,
         chrom: str | None = None,
+        target_assembly_name: str | None = None,
     ) -> Path:
         """Construct an assembly file path for a given taxon.
 
         :param taxa_id: Taxa ID
         :param file_type: Type of assembly file
-        :param assembly_name: Assembly name. Required if file_type is CHAIN.
-        If None, it is inferred from the current assembly version.
+        :param assembly_name: Assembly name. For a chain file, the source
+        assembly (required). For any other file, the assembly the file
+        belongs to; if None, the current assembly.
         :param chrom: Required if file_type is DNA, DNA_IDX, or DNA_BGZ.
-        :raise ValueError: If missing arguments
+        :param target_assembly_name: Chain file only, the target assembly.
+        If None, the current assembly.
+        :raise ValueError: If missing or unexpected arguments
         :return: Full path to file
         """
-        file_name = file_type.value
-        current_assembly_name = self._get_current_assembly_name_from_taxa_id(
-            taxa_id,
-        )
         if AssemblyFileType.is_chain(file_type):
             if assembly_name is None:
                 raise ValueError("Missing required parameter 'assembly_name'.")
+            if target_assembly_name is None:
+                target_assembly_name = self._get_current_assembly_name_from_taxa_id(
+                    taxa_id,
+                )
             file_name = file_type.value(
                 source_assembly=assembly_name,
-                target_assembly=current_assembly_name,
+                target_assembly=target_assembly_name,
             )
-            current_assembly_name = assembly_name
+            return Path(self._get_assembly_dir(taxa_id, assembly_name), file_name)
+
+        if target_assembly_name is not None:
+            raise ValueError(
+                "Unexpected parameter 'target_assembly_name' (chain file only)."
+            )
+        if assembly_name is None:
+            assembly_name = self._get_current_assembly_name_from_taxa_id(taxa_id)
+        file_name = file_type.value
         if AssemblyFileType.is_fasta(file_type):
             if chrom is None:
                 raise ValueError("Missing required parameter 'chrom'.")
@@ -549,36 +561,37 @@ class FileService:
                 self._get_organism_from_taxa_id(taxa_id)
             )
             file_name = file_type.value(
-                organism=organism, assembly=current_assembly_name, chrom=chrom
+                organism=organism, assembly=assembly_name, chrom=chrom
             )
-
-        return Path(
-            self._get_assembly_dir(taxa_id, current_assembly_name),
-            file_name,
-        )
+        return Path(self._get_assembly_dir(taxa_id, assembly_name), file_name)
 
     def open_assembly_file(
         self,
         taxa_id: int,
         file_type: AssemblyFileType,
+        assembly_name: str | None = None,
     ) -> TextIO:
         """Open an assembly file for reading.
 
         :param taxa_id: Taxa ID
         :param file_type: Type of assembly file (CHROM, INFO, RELEASE)
+        :param assembly_name: Assembly name. If None, the current assembly.
         :raise NotImplementedError: If file_type is CHAIN,
         DNA, DNA_IDX, DNA_BGZ.
         :return: Opened file handle for reading
         """
         if AssemblyFileType.is_chain(file_type) or AssemblyFileType.is_fasta(file_type):
             raise NotImplementedError()
-        path = self.get_assembly_file_path(taxa_id, file_type)
+        path = self.get_assembly_file_path(
+            taxa_id, file_type, assembly_name=assembly_name
+        )
         return open(path)
 
     def create_assembly_file(
         self,
         taxa_id: int,
         file_type: AssemblyFileType,
+        assembly_name: str | None = None,
     ) -> TextIO:
         """Open an assembly file for writing.
 
@@ -588,25 +601,36 @@ class FileService:
 
         :param taxa_id: Taxa ID
         :param file_type: Type of assembly file (CHROM, INFO, RELEASE)
+        :param assembly_name: Assembly name. If None, the current assembly.
         :raise NotImplementedError: If file_type is CHAIN,
         DNA, DNA_IDX, DNA_BGZ.
         :return: Opened file handle for writing
         """
         if AssemblyFileType.is_chain(file_type) or AssemblyFileType.is_fasta(file_type):
             raise NotImplementedError()
-        path = self.get_assembly_file_path(taxa_id, file_type)
+        path = self.get_assembly_file_path(
+            taxa_id, file_type, assembly_name=assembly_name
+        )
         self._create_folder(path.parent)
         return open(path, "x", opener=_write_opener)
 
-    def create_chain_file(self, taxa_id: int, assembly_name: str) -> BinaryIO:
+    def create_chain_file(
+        self,
+        taxa_id: int,
+        assembly_name: str,
+        target_assembly_name: str | None = None,
+    ) -> BinaryIO:
         """Create chain file for writing (binary mode).
 
         If missing, the parent directory is created.
 
         :param taxa_id: Taxa ID
         :type taxa_id: int
-        :param assembly_name: Assembly name
+        :param assembly_name: Source assembly name
         :type assembly_name: str
+        :param target_assembly_name: Target assembly name. If None, the
+        current assembly.
+        :type target_assembly_name: str | None
         :return: Opened file handle for writing
         :rtype: BinaryIO
         """
@@ -614,11 +638,14 @@ class FileService:
             taxa_id,
             AssemblyFileType.CHAIN,
             assembly_name=assembly_name,
+            target_assembly_name=target_assembly_name,
         )
         self._create_folder(path.parent)
         return open(path, "xb", opener=_write_opener)
 
-    def create_dna_sequence_file(self, taxa_id: int, chrom: str) -> BinaryIO:
+    def create_dna_sequence_file(
+        self, taxa_id: int, chrom: str, assembly_name: str | None = None
+    ) -> BinaryIO:
         """Create DNA sequence file for writing (binary mode).
 
         If missing, the parent directory is created.
@@ -628,18 +655,23 @@ class FileService:
         :type taxa_id: int
         :param chrom: Chromosome
         :type chrom: str
+        :param assembly_name: Assembly name. If None, the current assembly.
+        :type assembly_name: str | None
         :return: Opened file handle for writing
         :rtype: BinaryIO
         """
         path = self.get_assembly_file_path(
             taxa_id,
             AssemblyFileType.DNA,
+            assembly_name=assembly_name,
             chrom=chrom,
         )
         self._create_folder(path.parent)
         return self._safe_create_file(path, "xb", opener=_write_opener)
 
-    def index_dna_sequence_file(self, taxa_id: int, chrom: str) -> None:
+    def index_dna_sequence_file(
+        self, taxa_id: int, chrom: str, assembly_name: str | None = None
+    ) -> None:
         """Index a DNA sequence file.
 
         Use pysam (tabix for bgzip,
@@ -649,10 +681,13 @@ class FileService:
         :type taxa_id: int
         :param chrom: Chromosome
         :type chrom: str
+        :param assembly_name: Assembly name. If None, the current assembly.
+        :type assembly_name: str | None
         """
         gz_dna_sequence_file = self.get_assembly_file_path(
             taxa_id,
             AssemblyFileType.DNA,
+            assembly_name=assembly_name,
             chrom=chrom,
         )
         dna_sequence_file = gz_dna_sequence_file.with_suffix("")
@@ -708,7 +743,9 @@ class FileService:
         if not assembly_dir.is_dir() or not any(assembly_dir.iterdir()):
             return False
         missing = [
-            p for p in self._get_expected_current_files(taxa_id) if not p.is_file()
+            p
+            for p in self._get_expected_current_files(taxa_id, assembly_name)
+            if not p.is_file()
         ]
         if missing:
             exc = FileExistsError(
@@ -719,23 +756,25 @@ class FileService:
             raise exc
         return True
 
-    def _get_expected_current_files(self, taxa_id: int) -> list[Path]:
+    def _get_expected_current_files(
+        self, taxa_id: int, assembly_name: str
+    ) -> list[Path]:
         paths = [
-            self.get_assembly_file_path(taxa_id, file_type)
+            self.get_assembly_file_path(taxa_id, file_type, assembly_name=assembly_name)
             for file_type in AssemblyFileType.common()
         ]
         chrom_path = self.get_assembly_file_path(
-            taxa_id,
-            AssemblyFileType.CHROM,
+            taxa_id, AssemblyFileType.CHROM, assembly_name=assembly_name
         )
         if chrom_path.is_file():
             with self.open_assembly_file(
-                taxa_id,
-                AssemblyFileType.CHROM,
+                taxa_id, AssemblyFileType.CHROM, assembly_name=assembly_name
             ) as fh:
                 chroms = [line.split()[0] for line in fh if line.strip()]
             paths.extend(
-                self.get_assembly_file_path(taxa_id, file_type, chrom=chrom)
+                self.get_assembly_file_path(
+                    taxa_id, file_type, assembly_name=assembly_name, chrom=chrom
+                )
                 for chrom in chroms
                 for file_type in AssemblyFileType.fasta()
             )

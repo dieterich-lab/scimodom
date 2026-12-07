@@ -1,4 +1,5 @@
 import errno
+import gzip
 import os
 from io import BytesIO
 from pathlib import Path
@@ -385,6 +386,79 @@ def test_get_assembly_file_path_for_fasta_fail(Session, tmp_path, setup):
     assert (str(exc.value)) == "Missing required parameter 'chrom'."
 
 
+def test_get_assembly_file_path_for_common_explicit_assembly(Session, tmp_path, setup):
+    # an explicit assembly name is used as given, whether current or not
+    service = _get_file_service(Session, tmp_path)
+    for file_type in AssemblyFileType.common():
+        assert service.get_assembly_file_path(
+            9606, file_type, assembly_name="GRCh37"
+        ) == Path(
+            tmp_path, "t_data", "assembly", "Homo_sapiens", "GRCh37", file_type.value
+        )
+
+
+def test_get_assembly_file_path_for_fasta_explicit_assembly(Session, tmp_path, setup):
+    service = _get_file_service(Session, tmp_path)
+    for file_type in AssemblyFileType.fasta():
+        assert service.get_assembly_file_path(
+            9606, file_type, assembly_name="GRCh37", chrom="1"
+        ) == Path(
+            tmp_path,
+            "t_data",
+            "assembly",
+            "Homo_sapiens",
+            "GRCh37",
+            file_type.value(organism="Homo_sapiens", assembly="GRCh37", chrom=1),
+        )
+
+
+def test_get_assembly_file_path_for_chain_explicit_target(Session, tmp_path, setup):
+    service = _get_file_service(Session, tmp_path)
+    assert service.get_assembly_file_path(
+        9606,
+        AssemblyFileType.CHAIN,
+        assembly_name="GRCh38",
+        target_assembly_name="T2T-CHM13v2.0",
+    ) == Path(
+        tmp_path,
+        "t_data",
+        "assembly",
+        "Homo_sapiens",
+        "GRCh38",
+        AssemblyFileType.CHAIN.value(
+            source_assembly="GRCh38", target_assembly="T2T-CHM13v2.0"
+        ),
+    )
+
+
+@pytest.mark.parametrize("file_type", AssemblyFileType.common())
+def test_get_assembly_file_path_target_fail(Session, tmp_path, setup, file_type):
+    service = _get_file_service(Session, tmp_path)
+    with pytest.raises(ValueError) as exc:
+        service.get_assembly_file_path(9606, file_type, target_assembly_name="GRCh37")
+    assert str(exc.value) == (
+        "Unexpected parameter 'target_assembly_name' (chain file only)."
+    )
+
+
+@pytest.mark.parametrize(
+    "file_type",
+    [AssemblyFileType.CHROM, AssemblyFileType.INFO, AssemblyFileType.RELEASE],
+)
+def test_create_and_open_assembly_file_explicit_assembly(
+    Session, tmp_path, setup, file_type
+):
+    service = _get_file_service(Session, tmp_path)
+    with service.create_assembly_file(9606, file_type, assembly_name="GRCh37") as fh:
+        fh.write("info")
+    path = Path(
+        tmp_path, "t_data", "assembly", "Homo_sapiens", "GRCh37", file_type.value
+    )
+    assert path.is_file()
+    with service.open_assembly_file(9606, file_type, assembly_name="GRCh37") as fh:
+        assert fh.read() == "info"
+
+
 @pytest.mark.parametrize(
     "file_type",
     [AssemblyFileType.CHROM, AssemblyFileType.INFO, AssemblyFileType.RELEASE],
@@ -431,6 +505,40 @@ def test_create_chain_file(Session, tmp_path, setup):
     )
     with open(path, "rb") as fh:
         assert fh.read() == b"bla"
+
+
+def test_create_chain_file_explicit_target(Session, tmp_path, setup):
+    service = _get_file_service(Session, tmp_path)
+    with service.create_chain_file(
+        9606, "GRCh38", target_assembly_name="T2T-CHM13v2.0"
+    ) as fh:
+        fh.write(b"bla")
+    path = Path(
+        tmp_path,
+        "t_data",
+        "assembly",
+        "Homo_sapiens",
+        "GRCh38",
+        AssemblyFileType.CHAIN.value(
+            source_assembly="GRCh38", target_assembly="T2T-CHM13v2.0"
+        ),
+    )
+    with open(path, "rb") as fh:
+        assert fh.read() == b"bla"
+
+
+def test_create_and_index_dna_sequence_file_explicit_assembly(Session, tmp_path, setup):
+    service = _get_file_service(Session, tmp_path)
+    with service.create_dna_sequence_file(9606, "1", assembly_name="GRCh37") as fh:
+        fh.write(gzip.compress(b">1\nACGTACGTAC\n"))
+    service.index_dna_sequence_file(9606, "1", assembly_name="GRCh37")
+    d = Path(tmp_path, "t_data", "assembly", "Homo_sapiens", "GRCh37")
+    for file_type in AssemblyFileType.fasta():
+        assert Path(
+            d, file_type.value(organism="Homo_sapiens", assembly="GRCh37", chrom="1")
+        ).is_file()
+    # nothing is written for the current assembly
+    assert not Path(tmp_path, "t_data", "assembly", "Homo_sapiens", "GRCh38").exists()
 
 
 def test_create_dna_sequence_file(Session, tmp_path, setup):
