@@ -84,7 +84,9 @@ def test_add_assembly(Session, tmp_path, test_runner, setup, mock_services):
 
     d = tmp_path / "t_data" / FileService.ASSEMBLY_DEST / "Homo_sapiens"
     for assembly in ["GRCh37", "NCBI34", "NCBI35", "NCBI36"]:
-        assert Path(d, assembly, f"{assembly}_to_GRCh38.chain.gz").is_file()
+        assert Path(
+            d, "GRCh38", FileService.CHAIN_DEST, f"{assembly}_to_GRCh38.chain.gz"
+        ).is_file()
     chroms = [str(c) for c in range(1, 23)]
     chroms.extend(["X", "Y", "MT"])
     for chrom in chroms:

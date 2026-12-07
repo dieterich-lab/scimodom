@@ -341,21 +341,51 @@ def test_get_assembly_file_path_for_common(Session, tmp_path, setup):
         )
 
 
+def _chain_path(tmp_path, directory, source, target, chain_dir=True):
+    return Path(
+        tmp_path,
+        "t_data",
+        "assembly",
+        "Homo_sapiens",
+        directory,
+        *([FileService.CHAIN_DEST] if chain_dir else []),
+        AssemblyFileType.CHAIN.value(source_assembly=source, target_assembly=target),
+    )
+
+
 def test_get_assembly_file_path_for_chain(Session, tmp_path, setup):
+    # chain files are stored with their target assembly
     service = _get_file_service(Session, tmp_path)
     assert service.get_assembly_file_path(
         9606,
         AssemblyFileType.CHAIN,
         assembly_name="GRCh37",
-    ) == Path(
-        tmp_path,
-        "t_data",
-        "assembly",
-        "Homo_sapiens",
-        "GRCh37",
-        AssemblyFileType.CHAIN.value(
-            source_assembly="GRCh37", target_assembly="GRCh38"
-        ),
+    ) == _chain_path(tmp_path, "GRCh38", "GRCh37", "GRCh38")
+
+
+def test_get_assembly_file_path_for_chain_legacy(
+    Session, tmp_path, setup, assembly_files
+):
+    # a chain file at its former location, with its source assembly,
+    # is found if there is none at the current location
+    service = _get_file_service(Session, tmp_path)
+    assert service.get_assembly_file_path(
+        9606, AssemblyFileType.CHAIN, assembly_name="GRCh37"
+    ) == _chain_path(tmp_path, "GRCh37", "GRCh37", "GRCh38", chain_dir=False)
+
+
+def test_get_assembly_file_path_for_chain_current_over_legacy(
+    Session, tmp_path, setup, assembly_files
+):
+    path = _chain_path(tmp_path, "GRCh38", "GRCh37", "GRCh38")
+    path.parent.mkdir(parents=True)
+    path.touch()
+    service = _get_file_service(Session, tmp_path)
+    assert (
+        service.get_assembly_file_path(
+            9606, AssemblyFileType.CHAIN, assembly_name="GRCh37"
+        )
+        == path
     )
 
 
@@ -419,16 +449,7 @@ def test_get_assembly_file_path_for_chain_explicit_target(Session, tmp_path, set
         AssemblyFileType.CHAIN,
         assembly_name="GRCh38",
         target_assembly_name="T2T-CHM13v2.0",
-    ) == Path(
-        tmp_path,
-        "t_data",
-        "assembly",
-        "Homo_sapiens",
-        "GRCh38",
-        AssemblyFileType.CHAIN.value(
-            source_assembly="GRCh38", target_assembly="T2T-CHM13v2.0"
-        ),
-    )
+    ) == _chain_path(tmp_path, "T2T-CHM13v2.0", "GRCh38", "T2T-CHM13v2.0")
 
 
 @pytest.mark.parametrize("file_type", AssemblyFileType.common())
@@ -493,18 +514,26 @@ def test_create_chain_file(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
     with service.create_chain_file(9606, "GRCh37") as fh:
         fh.write(b"bla")
-    path = Path(
-        tmp_path,
-        "t_data",
-        "assembly",
-        "Homo_sapiens",
-        "GRCh37",
-        AssemblyFileType.CHAIN.value(
-            source_assembly="GRCh37", target_assembly="GRCh38"
-        ),
-    )
+    path = _chain_path(tmp_path, "GRCh38", "GRCh37", "GRCh38")
     with open(path, "rb") as fh:
         assert fh.read() == b"bla"
+    # nothing is written with the source assembly
+    assert not Path(tmp_path, "t_data", "assembly", "Homo_sapiens", "GRCh37").exists()
+
+
+def test_delete_chain_file(Session, tmp_path, setup, assembly_files):
+    service = _get_file_service(Session, tmp_path)
+    with service.create_chain_file(9606, "GRCh37") as fh:
+        fh.write(b"bla")
+    service.delete_chain_file(9606, "GRCh37")
+    assert not _chain_path(tmp_path, "GRCh38", "GRCh37", "GRCh38").exists()
+    # the file at the former location and the directories are untouched
+    assert _chain_path(
+        tmp_path, "GRCh37", "GRCh37", "GRCh38", chain_dir=False
+    ).is_file()
+    assert service.check_if_assembly_exists(9606, "GRCh38") is True
+    with pytest.raises(FileNotFoundError):
+        service.delete_chain_file(9606, "GRCh37")
 
 
 def test_create_chain_file_explicit_target(Session, tmp_path, setup):
@@ -513,16 +542,7 @@ def test_create_chain_file_explicit_target(Session, tmp_path, setup):
         9606, "GRCh38", target_assembly_name="T2T-CHM13v2.0"
     ) as fh:
         fh.write(b"bla")
-    path = Path(
-        tmp_path,
-        "t_data",
-        "assembly",
-        "Homo_sapiens",
-        "GRCh38",
-        AssemblyFileType.CHAIN.value(
-            source_assembly="GRCh38", target_assembly="T2T-CHM13v2.0"
-        ),
-    )
+    path = _chain_path(tmp_path, "T2T-CHM13v2.0", "GRCh38", "T2T-CHM13v2.0")
     with open(path, "rb") as fh:
         assert fh.read() == b"bla"
 

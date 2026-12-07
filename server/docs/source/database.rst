@@ -148,7 +148,9 @@ How does it work?
 
 * When a new project is added, assembly information is required. If the assembly is already available, nothing is done. If not, a new
   assembly is added. This has no effect on the database ``assembly_version``, but merely downloads chain files allowing to lift over
-  data to the current ``assembly_version``.
+  data to the current ``assembly_version``. Chain files are stored with their target assembly, under ``chain/``, *e.g.*
+  ``assembly/Homo_sapiens/GRCh38/chain/GRCh37_to_GRCh38.chain.gz``. Chain files at their former location, with their source
+  assembly, are still used, but are not moved. If a download fails, only the file being created is removed.
 
 * During data upload, records from contigs/scaffolds are discarded (only records from chromosomes are kept). Dataset that are not matching
   the current database ``assembly_version`` are lifted over.

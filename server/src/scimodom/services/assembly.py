@@ -360,10 +360,10 @@ class AssemblyService:
             )
             self._handle_dna_sequences(assembly, release)
         except AssemblyVersionError:
-            self._discard_assembly_files(assembly.taxa_id, assembly.name)
+            self._discard_assembly(assembly.taxa_id, assembly.name)
             raise
         except Exception as exc:
-            self._discard_assembly_files(assembly.taxa_id, assembly.name)
+            self._discard_assembly(assembly.taxa_id, assembly.name)
             raise AssemblyAbortedError(
                 f"Aborted: Could not create system files for '{assembly.name}'"
             ) from exc
@@ -441,7 +441,8 @@ class AssemblyService:
             self._add_assembly_record_if_missing(taxa_id, assembly_name)
         except Exception as exc:
             self._session.rollback()
-            self._discard_assembly_files(taxa_id, assembly_name)
+            # only the chain file: other files are left untouched
+            self._discard_assembly(taxa_id, assembly_name, chain_only=True)
             raise AssemblyAbortedError(
                 f"Aborted: Could not add '{assembly_name}'"
             ) from exc
@@ -469,14 +470,22 @@ class AssemblyService:
             self._session.add(assembly)
             self._session.commit()
 
-    def _discard_assembly_files(
+    def _discard_assembly(
         self,
         taxa_id: int,
         assembly_name: str,
+        chain_only: bool = False,
     ) -> None:
-        # system clean-up must never raise not to loose the original error
+        # Clean-up after a failure, must never raise not to lose the
+        # original error. With chain_only, only the chain file of the
+        # assembly is removed (add_assembly), otherwise the whole assembly
+        # directory, only for an assembly being created (create_current):
+        # it is created only if its directory is missing or empty.
         try:
-            self._file_service.delete_assembly(taxa_id, assembly_name)
+            if chain_only:
+                self._file_service.delete_chain_file(taxa_id, assembly_name)
+            else:
+                self._file_service.delete_assembly(taxa_id, assembly_name)
         except FileNotFoundError:
             # nothing was created before the failure
             pass

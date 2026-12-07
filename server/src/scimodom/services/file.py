@@ -101,6 +101,7 @@ class FileService:
     GENE_CACHE_DEST: ClassVar[Path] = Path("cache", "gene", "selection")
     INDEX_CACHE_DEST: ClassVar[Path] = Path("cache", "index")
     ASSEMBLY_DEST: ClassVar[str] = "assembly"
+    CHAIN_DEST: ClassVar[str] = "chain"
     METADATA_DEST: ClassVar[str] = "metadata"
     REQUEST_DEST: ClassVar[str] = "project_requests"
     BAM_DEST: ClassVar[str] = "bam_files"
@@ -523,6 +524,10 @@ class FileService:
     ) -> Path:
         """Construct an assembly file path for a given taxon.
 
+        Chain files are stored with their target assembly, under
+        CHAIN_DEST. A chain file at its former location, with its source
+        assembly, is returned if there is none at the current location.
+
         :param taxa_id: Taxa ID
         :param file_type: Type of assembly file
         :param assembly_name: Assembly name. For a chain file, the source
@@ -537,15 +542,16 @@ class FileService:
         if AssemblyFileType.is_chain(file_type):
             if assembly_name is None:
                 raise ValueError("Missing required parameter 'assembly_name'.")
-            if target_assembly_name is None:
-                target_assembly_name = self._get_current_assembly_name_from_taxa_id(
-                    taxa_id,
-                )
-            file_name = file_type.value(
-                source_assembly=assembly_name,
-                target_assembly=target_assembly_name,
+            path = self._get_chain_file_path(
+                taxa_id, assembly_name, target_assembly_name
             )
-            return Path(self._get_assembly_dir(taxa_id, assembly_name), file_name)
+            if not path.is_file():
+                legacy_path = self._get_legacy_chain_file_path(
+                    taxa_id, assembly_name, target_assembly_name
+                )
+                if legacy_path.is_file():
+                    return legacy_path
+            return path
 
         if target_assembly_name is not None:
             raise ValueError(
@@ -622,6 +628,7 @@ class FileService:
     ) -> BinaryIO:
         """Create chain file for writing (binary mode).
 
+        The file is created with its target assembly, under CHAIN_DEST.
         If missing, the parent directory is created.
 
         :param taxa_id: Taxa ID
@@ -634,14 +641,28 @@ class FileService:
         :return: Opened file handle for writing
         :rtype: BinaryIO
         """
-        path = self.get_assembly_file_path(
-            taxa_id,
-            AssemblyFileType.CHAIN,
-            assembly_name=assembly_name,
-            target_assembly_name=target_assembly_name,
-        )
+        path = self._get_chain_file_path(taxa_id, assembly_name, target_assembly_name)
         self._create_folder(path.parent)
         return open(path, "xb", opener=_write_opener)
+
+    def delete_chain_file(
+        self,
+        taxa_id: int,
+        assembly_name: str,
+        target_assembly_name: str | None = None,
+    ) -> None:
+        """Remove a chain file created by create_chain_file.
+
+        Only the file at the current location is removed: a chain file
+        at its former location, and any directory, are left untouched.
+
+        :param taxa_id: Taxa ID
+        :param assembly_name: Source assembly name
+        :param target_assembly_name: Target assembly name. If None, the
+        current assembly.
+        :raises FileNotFoundError: If there is no chain file
+        """
+        self._get_chain_file_path(taxa_id, assembly_name, target_assembly_name).unlink()
 
     def create_dna_sequence_file(
         self, taxa_id: int, chrom: str, assembly_name: str | None = None
@@ -793,6 +814,34 @@ class FileService:
             self._get_assembly_parent_dir(),
             self._get_dir_name_from_organism(organism),
             assembly_name,
+        )
+
+    def _get_chain_file_path(
+        self, taxa_id: int, assembly_name: str, target_assembly_name: str | None
+    ) -> Path:
+        if target_assembly_name is None:
+            target_assembly_name = self._get_current_assembly_name_from_taxa_id(taxa_id)
+        return Path(
+            self._get_assembly_dir(taxa_id, target_assembly_name),
+            self.CHAIN_DEST,
+            AssemblyFileType.CHAIN.value(
+                source_assembly=assembly_name,
+                target_assembly=target_assembly_name,
+            ),
+        )
+
+    def _get_legacy_chain_file_path(
+        self, taxa_id: int, assembly_name: str, target_assembly_name: str | None
+    ) -> Path:
+        # former location, with the source assembly
+        if target_assembly_name is None:
+            target_assembly_name = self._get_current_assembly_name_from_taxa_id(taxa_id)
+        return Path(
+            self._get_assembly_dir(taxa_id, assembly_name),
+            AssemblyFileType.CHAIN.value(
+                source_assembly=assembly_name,
+                target_assembly=target_assembly_name,
+            ),
         )
 
     def _get_organism_from_taxa_id(self, taxa_id: int) -> str:

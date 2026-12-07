@@ -22,6 +22,8 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Display of missing coverage and frequency for BED6
 - Gene identifiers of an annotation are validated against known formats; the intergenic sentinel is read from the database :issue:`157`
 - Database sessions use REPEATABLE READ explicitly (MySQL/MariaDB) :issue:`157`
+- Chain files are stored with their target assembly; a failed chain download no longer removes other assembly files :issue:`157`
+- Assemblies are no longer added on the fly by the Compare view: an unknown assembly is rejected, assemblies are added by administrators only :issue:`157`
 
 **Added**
 

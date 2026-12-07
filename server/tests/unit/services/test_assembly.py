@@ -103,6 +103,7 @@ class MockFileService:
         self.lines_by_name: dict[str, int] = {}
         self.existing_assemblies: list[tuple[int, str]] = []
         self.deleted_assemblies: list[tuple[int, str]] = []
+        self.deleted_chain_files: list[tuple[int, str]] = []
 
     taxa_without_current_assembly: set[int] = set()
 
@@ -174,7 +175,9 @@ class MockFileService:
         self.created_files_by_name[name] = new_file
         return new_file
 
-    def create_chain_file(self, taxa_id: int, assembly_name: str) -> MockBytesIO:
+    def create_chain_file(
+        self, taxa_id: int, assembly_name: str, target_assembly_name=None
+    ) -> MockBytesIO:
         name = self.get_assembly_file_path(
             taxa_id,
             AssemblyFileType.CHAIN,
@@ -213,6 +216,9 @@ class MockFileService:
 
     def delete_assembly(self, taxa_id: int, assembly_name: str):
         self.deleted_assemblies.append((taxa_id, assembly_name))
+
+    def delete_chain_file(self, taxa_id: int, assembly_name: str, target=None):
+        self.deleted_chain_files.append((taxa_id, assembly_name))
 
     def count_lines(self, path):
         return self.lines_by_name[path]
@@ -510,7 +516,9 @@ def test_add_assembly_wrong_url(Session, file_service, setup, mocker):  # noqa
     with pytest.raises(AssemblyAbortedError) as exc:  # traceback MockHTTPError
         service.add_assembly(9606, "NCBI36")
     assert (str(exc.value)) == "Aborted: Could not add 'NCBI36'"
-    assert file_service.deleted_assemblies == [(9606, "NCBI36")]
+    # only the chain file created here is removed, no directory
+    assert file_service.deleted_chain_files == [(9606, "NCBI36")]
+    assert file_service.deleted_assemblies == []
     with Session() as session:
         assert session.query(Assembly).count() == 3
 
