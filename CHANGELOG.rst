@@ -20,6 +20,7 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Database migration :issue:`167`
 - Display of missing coverage and frequency for BED6
 - Gene identifiers of an annotation are validated against known formats; the intergenic sentinel is read from the database :issue:`157`
+- Database sessions use REPEATABLE READ explicitly (MySQL/MariaDB) :issue:`157`
 
 **Added**
 

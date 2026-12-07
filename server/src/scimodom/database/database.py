@@ -31,7 +31,15 @@ def make_session(database_uri: str) -> tuple[Engine, sessionmaker[Session]]:
     """
     # https://docs.sqlalchemy.org/en/20/core/pooling.html#pool-disconnects
     # connect_args={"check_same_thread": False}
-    engine = create_engine(database_uri, pool_pre_ping=True, pool_recycle=3600)
+    # REPEATABLE READ (MariaDB's default, set explicitly): all queries of a
+    # request read the same snapshot, so a change committed meanwhile (e.g.
+    # a reference upgrade) is seen entirely or not at all.
+    engine = create_engine(
+        database_uri,
+        pool_pre_ping=True,
+        pool_recycle=3600,
+        isolation_level="REPEATABLE READ",
+    )
     session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     return engine, session
 
