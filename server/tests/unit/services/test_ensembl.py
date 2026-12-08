@@ -27,8 +27,9 @@ def client(mocker):
     return EnsemblAssemblyClient(
         MockWebService(
             url_to_result={
-                "http://jul2023.rest.ensembl.org/info/data": {"releases": [110]},
-                "http://jul2023.rest.ensembl.org/info/assembly/homo_sapiens": GENE_BUILD,
+                "https://jul2023.rest.ensembl.org/info/data": {"releases": [110]},
+                "https://jul2023.rest.ensembl.org/info/assembly/homo_sapiens": GENE_BUILD,
+                "https://rest.ensembl.org/info/data": {"releases": [116]},
             }
         )
     )
@@ -43,6 +44,8 @@ def test_organism_url_name():
 def test_rest(client):
     assert client.get_data_release("jul2023") == {"releases": [110]}
     assert client.get_gene_build("Homo sapiens", "jul2023") == GENE_BUILD
+    # 116 has no archive REST host
+    assert client.get_data_release("jun2026") == {"releases": [116]}
 
 
 def test_gene_build_parsing():

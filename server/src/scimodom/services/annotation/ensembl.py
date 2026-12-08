@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar
 
+from requests.exceptions import HTTPError
 from sqlalchemy import select
 
 from scimodom.database.buffer import InsertBuffer
@@ -16,7 +17,8 @@ from scimodom.database.models import (
 )
 from scimodom.services.annotation.generic import GenericAnnotationService
 from scimodom.services.ensembl import EnsemblAssemblyClient
-from scimodom.utils.specs.enums import AnnotationSource, AssemblyFileType
+from scimodom.services.web import is_not_found
+from scimodom.utils.specs.enums import AnnotationSource, AssemblyFileType, Ensembl
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +135,7 @@ class EnsemblAnnotationService(GenericAnnotationService):
 
         assembly = annotation.inst_assembly
         release_path = self.get_release_path(annotation)
-        annotation_file, url = self._get_annotation_paths(
+        annotation_file, urls = self._get_annotation_paths(
             annotation,
             release_path,
         )
@@ -163,8 +165,15 @@ class EnsemblAnnotationService(GenericAnnotationService):
             raise
 
         try:
-            with open(annotation_file, "wb") as fh:
-                self._web_service.stream_request_to_file(url, fh)
+            # fall back to the next candidate only on a 404
+            for idx, url in enumerate(urls):
+                try:
+                    with open(annotation_file, "wb") as fh:
+                        self._web_service.stream_request_to_file(url, fh)
+                    break
+                except HTTPError as exc:
+                    if idx == len(urls) - 1 or not is_not_found(exc):
+                        raise
             self._bedtools_service.ensembl_to_bed_features(
                 annotation_file,
                 chrom_file,
@@ -218,22 +227,37 @@ class EnsemblAnnotationService(GenericAnnotationService):
 
     def _get_annotation_paths(
         self, annotation: Annotation, release_path: Path
-    ) -> tuple[Path, str]:
+    ) -> tuple[Path, list[str]]:
+        # Candidate URLs, to be tried in this order: the file name carries
+        # the Ensembl release, or for non-vertebrates in 116 the Ensembl
+        # Genomes release (e.g. fly, worm: 63). The local file is always
+        # named after the Ensembl release. TODO: AD HOC, cf. #149
         assembly = annotation.inst_assembly
         organism = assembly.inst_taxa.name
-        filen = self.ANNOTATION_FILE(
-            organism=self._ensembl_client.get_organism_url_name(organism).capitalize(),
-            assembly=assembly.name,
-            release=annotation.release,
-            fmt=self.FMT,
-        )
-        # TODO: AD HOC, cf. #149
-        if assembly.taxa_id in self.NO_CHR_VARIANT_TAXA:
-            filen = filen.replace(".chr", "")
-        url = self._ensembl_client.get_annotation_file_url(
-            organism=organism,
-            release=annotation.release,
-            fmt=self.FMT,
-            file_name=filen,
-        )
-        return Path(release_path, filen), url
+        releases = [
+            annotation.release,
+            annotation.release - Ensembl.EG_RELEASE_OFFSET.value,
+        ]
+        file_names = []
+        for release in releases:
+            filen = self.ANNOTATION_FILE(
+                organism=self._ensembl_client.get_organism_url_name(
+                    organism
+                ).capitalize(),
+                assembly=assembly.name,
+                release=release,
+                fmt=self.FMT,
+            )
+            if assembly.taxa_id in self.NO_CHR_VARIANT_TAXA:
+                filen = filen.replace(".chr", "")
+            file_names.append(filen)
+        urls = [
+            self._ensembl_client.get_annotation_file_url(
+                organism=organism,
+                release=annotation.release,
+                fmt=self.FMT,
+                file_name=filen,
+            )
+            for filen in file_names
+        ]
+        return Path(release_path, file_names[0]), urls

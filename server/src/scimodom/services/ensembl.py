@@ -75,6 +75,17 @@ class EnsemblAssemblyClient:
     # REST
 
     @staticmethod
+    def get_rest_url(archive: str) -> str:
+        """Get the REST API base URL for a given archive.
+
+        :param archive: Ensembl archive token e.g. "jul2023"
+        :return: URL
+        """
+        if archive == Ensembl.REST_FROZEN_ARCHIVE.value:
+            return Ensembl.REST_FROZEN.value
+        return Ensembl.REST.value(archive=archive)
+
+    @staticmethod
     def get_coord_system_version(gene_build: dict[str, Any]) -> str:
         """Get default coordinate system version.
 
@@ -115,7 +126,7 @@ class EnsemblAssemblyClient:
         :param archive: Ensembl archive token e.g. "jul2023"
         :return: Response as json
         """
-        url = urljoin(Ensembl.REST.value(archive=archive), Ensembl.DATA.value)
+        url = urljoin(self.get_rest_url(archive), Ensembl.DATA.value)
         return self._web_service.request_as_json(url)
 
     def get_gene_build(self, organism: str, archive: str) -> dict:
@@ -126,7 +137,7 @@ class EnsemblAssemblyClient:
         :return: Response as json
         """
         url = urljoin(
-            Ensembl.REST.value(archive=archive),
+            self.get_rest_url(archive),
             Ensembl.ASM.value,
             self.get_organism_url_name(organism),
         )

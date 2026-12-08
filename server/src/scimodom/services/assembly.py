@@ -19,7 +19,7 @@ from scimodom.services.ensembl import (
 )
 from scimodom.services.external import ExternalService, get_external_service
 from scimodom.services.file import FileService, get_file_service
-from scimodom.services.web import WebService, get_web_service
+from scimodom.services.web import WebService, get_web_service, is_not_found
 from scimodom.utils.specs.enums import (
     AnnotationSource,
     AssemblyFileType,
@@ -560,7 +560,7 @@ class AssemblyService:
                 return
             except HTTPError as exc:
                 is_last = idx == len(urls) - 1
-                if is_last or not _is_not_found(exc):
+                if is_last or not is_not_found(exc):
                     raise
 
     def _read_manifest(self, taxa_id: int) -> dict:
@@ -622,11 +622,6 @@ class AssemblyService:
             raise AssemblyNotFoundError(
                 f"No current assembly for taxon '{taxa_id}'."
             ) from exc
-
-
-def _is_not_found(exc: HTTPError) -> bool:
-    response = getattr(exc, "response", None)
-    return response is not None and response.status_code == 404
 
 
 @cache

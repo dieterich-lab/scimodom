@@ -24,6 +24,8 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Database sessions use REPEATABLE READ explicitly (MySQL/MariaDB) :issue:`157`
 - Chain files are stored with their target assembly; a failed chain download no longer removes other assembly files :issue:`157`
 - Assemblies are no longer added on the fly by the Compare view: an unknown assembly is rejected, assemblies are added by administrators only :issue:`157`
+- Ensembl REST over https; release 116 (jun2026) is read from rest.ensembl.org, which has no archive host :issue:`157`
+- Ensembl 116 GTF files of non-vertebrates (fly, worm) are named after the Ensembl Genomes release (63) :issue:`157`
 
 **Added**
 

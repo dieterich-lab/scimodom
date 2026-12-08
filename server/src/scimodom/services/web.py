@@ -2,6 +2,17 @@ from pathlib import Path
 from typing import BinaryIO
 
 import requests
+from requests.exceptions import HTTPError
+
+
+def is_not_found(exc: HTTPError) -> bool:
+    """Tell whether an HTTP error is a 404.
+
+    :param exc: HTTP error
+    :return: True if the response is 404 Not Found
+    """
+    response = getattr(exc, "response", None)
+    return response is not None and response.status_code == 404
 
 
 class WebService:

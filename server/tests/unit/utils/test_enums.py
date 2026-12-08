@@ -41,7 +41,9 @@ def test_ensembl():
     release = 110
     archive = "jul2023"
     assert Ensembl.FTP.value == "https://ftp.ensembl.org/pub"
-    assert Ensembl.REST.value(archive=archive) == "http://jul2023.rest.ensembl.org"
+    assert Ensembl.REST.value(archive=archive) == "https://jul2023.rest.ensembl.org"
+    assert Ensembl.REST_FROZEN.value == "https://rest.ensembl.org"
+    assert Ensembl.REST_FROZEN_ARCHIVE.value == "jun2026"
     assert (
         Ensembl.ARCHIVE.value(archive=archive) == "https://jul2023.archive.ensembl.org"
     )
@@ -55,7 +57,7 @@ def test_ensembl():
     assert (
         Ensembl.ANNOTATION.value(release=release, fmt="gtf") == f"release-{release}/gtf"
     )
-    assert len(Ensembl) == 8
+    assert len(Ensembl) == 11
 
 
 def test_annotation_source():

@@ -225,7 +225,7 @@ def test_ensembl_annotation_paths(Session, setup, mocker):
     service = _get_ensembl_annotation_service(Session)
     annotation = service.get_current(9606)
     release_path = service.get_release_path(annotation)
-    annotation_file, url = service._get_annotation_paths(annotation, release_path)
+    annotation_file, urls = service._get_annotation_paths(annotation, release_path)
     expected_annotation_file = service.ANNOTATION_FILE(
         organism="Homo_sapiens", assembly="GRCh38", release="110", fmt="gtf"
     )
@@ -246,7 +246,8 @@ def test_ensembl_annotation_paths(Session, setup, mocker):
         expected_annotation_file,
     )
     assert annotation_file == expected_annotation_path
-    assert url == expected_url
+    # Ensembl Genomes release (110 - 53) as fallback
+    assert urls == [expected_url, expected_url.replace(".110.chr.", ".57.chr.")]
 
 
 def test_release_path_follows_the_annotation_not_the_current_assembly(
