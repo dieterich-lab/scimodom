@@ -88,9 +88,6 @@ def test_validate_table_requires_more_than_one_column(Session):
     model = setup.FILE_NAME_TO_DB_TABLE_MAP["taxonomy.csv"]
     with pytest.raises(Exception, match="At least id"):
         setup._validate_table(model, ["id"])
-    # these have a single column
-    model = setup.FILE_NAME_TO_DB_TABLE_MAP["assembly_version.csv"]
-    setup._validate_table(model, ["version_num"])
 
 
 @pytest.mark.parametrize("content", ["", "other,columns\n1,2\n"])

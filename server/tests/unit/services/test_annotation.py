@@ -1,4 +1,4 @@
-from scimodom.database.models import Annotation, AnnotationRelease
+from scimodom.database.models import Annotation, AnnotationRelease, CurrentAnnotation
 from scimodom.services.annotation import AnnotationService
 from scimodom.services.annotation.generic import GenericAnnotationService
 from scimodom.utils.specs.enums import AnnotationSource
@@ -39,7 +39,7 @@ def test_get_annotations(Session, setup):  # noqa
         {
             "id": 1,
             "source": "ensembl",
-            "release": 110,
+            "release": "110",
             "archive": "jul2023",
             # the base builds no URL: that is the source's business,
             # cf. EnsemblAnnotationService.get_annotations
@@ -52,7 +52,7 @@ def test_get_annotations(Session, setup):  # noqa
         {
             "id": 2,
             "source": "ensembl",
-            "release": 110,
+            "release": "110",
             "archive": "jul2023",
             "browse_url": None,
             "assembly_id": 2,
@@ -74,10 +74,9 @@ def test_get_annotations_spans_every_source(Session, setup):  # noqa
         Session, (AnnotationSource.ENSEMBL, AnnotationSource.GTRNADB)
     )
     session = service._session
-    session.add(AnnotationRelease(source="gtrnadb", release=19, archive=None))
-    session.add(
-        Annotation(release=19, assembly_id=1, source="gtrnadb", version="EyRBnPeVwbzW")
-    )
+    session.add(AnnotationRelease(source="gtrnadb", release="19", archive=None))
+    session.add(Annotation(id=4, release="19", assembly_id=1, source="gtrnadb"))
+    session.add(CurrentAnnotation(taxa_id=9606, source="gtrnadb", annotation_id=4))
     session.commit()
 
     assert [(row["taxa_id"], row["source"]) for row in service.get_annotations()] == [
@@ -91,10 +90,9 @@ def test_get_annotations_source_without_archive(Session, setup):  # noqa
     # a source that keeps no per-release archive, cf. GtRNAdb
     service = _get_annotation_service(Session, (AnnotationSource.GTRNADB,))
     session = service._session
-    session.add(AnnotationRelease(source="gtrnadb", release=19, archive=None))
-    session.add(
-        Annotation(release=19, assembly_id=1, source="gtrnadb", version="EyRBnPeVwbzW")
-    )
+    session.add(AnnotationRelease(source="gtrnadb", release="19", archive=None))
+    session.add(Annotation(id=4, release="19", assembly_id=1, source="gtrnadb"))
+    session.add(CurrentAnnotation(taxa_id=9606, source="gtrnadb", annotation_id=4))
     session.commit()
 
     row = service.get_annotations()[0]

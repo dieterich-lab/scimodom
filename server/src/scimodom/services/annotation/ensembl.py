@@ -236,7 +236,7 @@ class EnsemblAnnotationService(GenericAnnotationService):
         organism = assembly.inst_taxa.name
         releases = [
             annotation.release,
-            annotation.release - Ensembl.EG_RELEASE_OFFSET.value,
+            str(int(annotation.release) - Ensembl.EG_RELEASE_OFFSET.value),
         ]
         file_names = []
         for release in releases:

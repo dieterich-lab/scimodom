@@ -3,7 +3,7 @@ import { handleRequestWithErrorReporting, HTTP } from '@/services/API'
 
 interface AssemblySource {
   provider: string
-  release: number
+  release: string
   archive: string | null
 }
 

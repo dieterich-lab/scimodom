@@ -13,8 +13,8 @@ from sqlalchemy.sql.elements import ColumnElement
 from scimodom.database.models import (
     Annotation,
     AnnotationRelease,
-    AnnotationVersion,
     Assembly,
+    CurrentAnnotation,
     GenomicAnnotation,
     Taxa,
 )
@@ -64,23 +64,15 @@ class GenericAnnotationService(ABC):
         self._file_service = file_service
 
     @property
-    def _version(self) -> str:
-        """Current annotation version.
-
-        This is read from the database on each access (not cached).
-        """
-        return self._session.execute(
-            select(AnnotationVersion.version_num),
-        ).scalar_one()
-
-    @property
     def _is_current(self) -> ColumnElement[bool]:
-        """Filter query for the current version.
+        """Filter query for the current annotations.
+
+        This is read from the database by each query (not cached).
 
         :return: column-oriented SQL expression, True if
-        the annotation version is the current, False otherwise
+        current_annotation points to the annotation, False otherwise
         """
-        return Annotation.version == self._version
+        return Annotation.id.in_(select(CurrentAnnotation.annotation_id))
 
     @abstractmethod
     def _annotate_data_in_database(self, taxa_id: int, dataset_id: str):

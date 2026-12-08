@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import exists, select, func
 from sqlalchemy.exc import NoResultFound
 
-from scimodom.database.models import Assembly, AssemblyVersion
+from scimodom.database.models import Assembly, CurrentAssembly
 from scimodom.services.assembly import (
     AssemblyService,
     AssemblyManifestNotFoundError,
@@ -83,7 +83,7 @@ def assert_manifest(file_service, taxa_id=9606):
     assert written["assembly"] == json.loads(EXPECTED_INFO_JSON)
     source = written["source"]
     assert source["provider"] == "ensembl"
-    assert source["release"] == 110
+    assert source["release"] == "110"
     assert source["archive"] == "jul2023"
     assert source["data_release_response"] == DATA_RELEASE
     assert source["fetched_at"]
@@ -271,17 +271,14 @@ def _get_assembly_service(
 # tests
 
 
-def test_version_is_lazy(Session, file_service):
-    service = _get_assembly_service(Session, file_service)  # no version row yet
+def test_current_is_read_on_each_call(Session, file_service, setup):  # noqa
+    service = _get_assembly_service(Session, file_service)
+    assert service.get_current(9606).name == "GRCh38"
     session = service._session
-    session.add(AssemblyVersion(version_num="GcatSmFcytpU"))
+    session.get(CurrentAssembly, 9606).assembly_id = 3
     session.commit()
-    assert service._version == "GcatSmFcytpU"
-    session.execute(
-        AssemblyVersion.__table__.update().values(version_num="AAAAAAAAAAAA")
-    )
-    session.commit()
-    assert service._version == "AAAAAAAAAAAA"
+    assert service.get_current(9606).name == "GRCh37"
+    assert service.is_current_assembly(service.get_by_id(3))
 
 
 def test_get_by_id(Session, file_service, setup):  # noqa
@@ -290,13 +287,9 @@ def test_get_by_id(Session, file_service, setup):  # noqa
     assert assembly.name == "GRCh37"
     assert assembly.alt_name == "hg19"
     assert assembly.taxa_id == 9606
-    assert assembly.version == "J9dit7Tfc6Sb"
-    assert service._version == "GcatSmFcytpU"
 
 
 def test_get_by_id_fail(Session):
-    with Session() as session, session.begin():
-        session.add(AssemblyVersion(version_num="GcatSmFcytpU"))
     service = _get_assembly_service(Session, file_service)
     with pytest.raises(NoResultFound):
         service.get_by_id(1)
@@ -306,12 +299,9 @@ def test_get_by_taxa_and_name(Session, file_service, setup):
     service = _get_assembly_service(Session, file_service)
     assembly = service.get_by_taxa_and_name(9606, "GRCh37")
     assert assembly.id == 3
-    assert assembly.version == "J9dit7Tfc6Sb"
 
 
 def test_get_by_taxa_and_name_fail(Session):
-    with Session() as session, session.begin():
-        session.add(AssemblyVersion(version_num="GcatSmFcytpU"))
     service = _get_assembly_service(Session, file_service)
     with pytest.raises(NoResultFound):
         service.get_by_taxa_and_name(9606, "GRCh37")
@@ -467,9 +457,6 @@ def test_add_assembly_exist_in_database_and_file_system(Session, file_service, s
 
 
 def test_add_assembly_exist_in_file_system(Session, file_service):
-    with Session() as session, session.begin():
-        version = AssemblyVersion(version_num="GcatSmFcytpU")
-        session.add(version)
     file_service.existing_assemblies = [(9606, "GRCh37")]
     service = _get_assembly_service(Session, file_service)
     with pytest.raises(NoResultFound) as exc:
@@ -481,9 +468,6 @@ def test_add_assembly_exist_in_file_system(Session, file_service):
 
 
 def test_add_assembly_no_current(Session, file_service):
-    with Session() as session, session.begin():
-        version = AssemblyVersion(version_num="GcatSmFcytpU")
-        session.add(version)
     service = _get_assembly_service(Session, file_service)
     with pytest.raises(NoResultFound) as exc:
         service.add_assembly(9606, "GRCh37")
@@ -539,7 +523,7 @@ def test_create_current(Session, file_service, setup, mocker):
         },
     )
     assembly = service.get_by_id(1)
-    service.create_current(assembly, 110, "jul2023")
+    service.create_current(assembly, "110", "jul2023")
     with Session() as session:
         assert session.query(Assembly).count() == 3
     assert (
@@ -600,11 +584,8 @@ def test_create_current_wrong_version(Session, file_service, setup):  # noqa
     )
     assembly = service.get_by_id(3)
     with pytest.raises(AssemblyVersionError) as exc:
-        service.create_current(assembly, 110, "jul2023")
-    assert (
-        (str(exc.value))
-        == "Version mismatch for 'GRCh37': Version is 'J9dit7Tfc6Sb', but database provides 'GcatSmFcytpU'"
-    )
+        service.create_current(assembly, "110", "jul2023")
+    assert (str(exc.value)) == "'GRCh37' is not the current assembly of taxon '9606'."
     assert exc.type == AssemblyVersionError
 
 
@@ -612,7 +593,7 @@ def test_create_current_exist_in_file_system(Session, file_service, setup):  # n
     file_service.existing_assemblies = [(9606, "GRCh38")]
     service = _get_assembly_service(Session, file_service)
     assembly = service.get_by_id(1)
-    service.create_current(assembly, 110, "jul2023")
+    service.create_current(assembly, "110", "jul2023")
 
 
 def test_create_current_build_error(Session, file_service, setup, mocker):
@@ -624,7 +605,7 @@ def test_create_current_build_error(Session, file_service, setup, mocker):
     )
     assembly = service.get_by_id(1)
     with pytest.raises(AssemblyVersionError) as exc:
-        service.create_current(assembly, 110, "jul2023")
+        service.create_current(assembly, "110", "jul2023")
     assert (
         str(exc.value)
     ) == "Version mismatch for 'GRCh38': coord system version provides 'GRCh39'"
@@ -642,7 +623,7 @@ def test_create_current_release_not_served(Session, file_service, setup):
     )
     assembly = service.get_by_id(1)
     with pytest.raises(AssemblyVersionError) as exc:
-        service.create_current(assembly, 110, "jul2023")
+        service.create_current(assembly, "110", "jul2023")
     assert (str(exc.value)) == (
         "Ensembl archive 'jul2023' serves release(s) [112], "
         "but release '110' was requested."
@@ -667,13 +648,13 @@ def test_create_current_explicit_release_and_archive(Session, file_service, setu
         },
     )
     assembly = service.get_by_id(1)
-    service.create_current(assembly, release=112, archive="may2024")
+    service.create_current(assembly, release="112", archive="may2024")
     written = json.loads(
         file_service.created_files_by_name[
             "/data/assembly/9606/manifest.json"
         ].final_content
     )
-    assert written["source"]["release"] == 112
+    assert written["source"]["release"] == "112"
     assert written["source"]["archive"] == "may2024"
 
 
@@ -681,7 +662,7 @@ def test_create_current_wrong_url(Session, file_service, setup, mocker):  # noqa
     service = _get_assembly_service(Session, file_service)
     assembly = service.get_by_id(1)
     with pytest.raises(AssemblyAbortedError) as exc:  # traceback MockHTTPError
-        service.create_current(assembly, 110, "jul2023")
+        service.create_current(assembly, "110", "jul2023")
     assert str(exc.value) == "Aborted: Could not create system files for 'GRCh38'"
     assert exc.type == AssemblyAbortedError
     assert file_service.deleted_assemblies == [(9606, "GRCh38")]
@@ -697,7 +678,7 @@ def test_cleanup_failure_does_not_mask_error(
     service = _get_assembly_service(Session, file_service)
     assembly = service.get_by_id(1)
     with pytest.raises(AssemblyAbortedError) as exc:
-        service.create_current(assembly, 110, "jul2023")
+        service.create_current(assembly, "110", "jul2023")
     assert str(exc.value) == "Aborted: Could not create system files for 'GRCh38'"
 
 
@@ -711,7 +692,7 @@ def test_cleanup_unexpected_failure_is_logged(
     service = _get_assembly_service(Session, file_service)
     assembly = service.get_by_id(1)
     with pytest.raises(AssemblyAbortedError):
-        service.create_current(assembly, 110, "jul2023")
+        service.create_current(assembly, "110", "jul2023")
     assert "Failed to remove files for assembly 'GRCh38'." in caplog.text
 
 
@@ -725,7 +706,7 @@ def test_dna_fallback_on_404(Session, file_service, setup, mocker):  # noqa
     web = FlakyWebService(404)
     service._web_service = web
     assembly = service.get_by_id(1)
-    service._download_dna_sequence(assembly, "Homo sapiens", "1", 110)
+    service._download_dna_sequence(assembly, "Homo sapiens", "1", "110")
     assert len(web.urls) == 2 and "primary_assembly" in web.urls[1]
     print(file_service.created_files_by_name)
 
@@ -738,7 +719,7 @@ def test_dna_no_fallback_on_server_error(Session, file_service, setup, mocker): 
     service._web_service = web
     assembly = service.get_by_id(1)
     with pytest.raises(HTTPError):
-        service._download_dna_sequence(assembly, "Homo sapiens", "1", 110)
+        service._download_dna_sequence(assembly, "Homo sapiens", "1", "110")
     assert len(web.urls) == 1
 
 
@@ -776,7 +757,7 @@ def test_migrate_manifest(Session, file_service, setup):
         EXPECTED_RELEASE_JSON
     )
     service = _get_assembly_service(Session, file_service)
-    path = service.migrate_manifest(9606, 110, "jul2023")
+    path = service.migrate_manifest(9606, "110", "jul2023")
     assert path == Path("/data/assembly/9606/manifest.json")
     assert_manifest(file_service)
 
@@ -786,7 +767,7 @@ def test_migrate_manifest_without_release_json(Session, file_service, setup):
     # not a reason to refuse the migration
     file_service.opened_files_by_name["/data/assembly/9606/info.json"] = StringIO(INFO)
     service = _get_assembly_service(Session, file_service)
-    service.migrate_manifest(9606, 110, "jul2023")
+    service.migrate_manifest(9606, "110", "jul2023")
     written = json.loads(
         file_service.created_files_by_name[
             "/data/assembly/9606/manifest.json"
@@ -799,7 +780,7 @@ def test_migrate_manifest_without_release_json(Session, file_service, setup):
 def test_migrate_manifest_no_legacy_files(Session, file_service, setup):
     service = _get_assembly_service(Session, file_service)
     with pytest.raises(FileNotFoundError):
-        service.migrate_manifest(9606, 110, "jul2023")
+        service.migrate_manifest(9606, "110", "jul2023")
 
 
 def test_add_assembly_chain_release_from_manifest(Session, file_service, setup):
@@ -833,7 +814,7 @@ def test_add_assembly_chain_release_from_manifest(Session, file_service, setup):
         ].final_content
         == b"chain"
     )
-    assert service._get_installed_release(9606) == 112
+    assert service._get_installed_release(9606) == "112"
 
 
 # catalog
@@ -861,7 +842,7 @@ def test_get_assemblies(Session, file_service, setup):  # noqa
             # kept to lift over from, and installed from the
             # snapshot the manifest records: add_assembly reads the
             # release from there, so it cannot be another one
-            "source": {"provider": "ensembl", "release": 110, "archive": "jul2023"},
+            "source": {"provider": "ensembl", "release": "110", "archive": "jul2023"},
         },
         {
             "id": 1,
@@ -870,7 +851,7 @@ def test_get_assemblies(Session, file_service, setup):  # noqa
             "taxa_id": 9606,
             "taxa_name": "Homo sapiens",
             "current": True,
-            "source": {"provider": "ensembl", "release": 110, "archive": "jul2023"},
+            "source": {"provider": "ensembl", "release": "110", "archive": "jul2023"},
         },
         {
             "id": 2,
@@ -879,7 +860,7 @@ def test_get_assemblies(Session, file_service, setup):  # noqa
             "taxa_id": 10090,
             "taxa_name": "Mus musculus",
             "current": True,
-            "source": {"provider": "ensembl", "release": 110, "archive": "jul2023"},
+            "source": {"provider": "ensembl", "release": "110", "archive": "jul2023"},
         },
     ]
 
@@ -955,7 +936,7 @@ def test_get_assemblies_reads_one_manifest_per_organism(
         lambda service: service._read_manifest(9606),
         lambda service: service._get_installed_release(9606),
         lambda service: service.get_coord_system_versions(9606),
-        lambda service: service.migrate_manifest(9606, 110, "jul2023"),
+        lambda service: service.migrate_manifest(9606, "110", "jul2023"),
     ],
 )
 def test_assembly_file_without_current_assembly(call, Session, file_service, setup):

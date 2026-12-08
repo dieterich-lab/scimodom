@@ -7,9 +7,7 @@ from scimodom.database.database import Base, get_session
 from scimodom.database.models import (
     Annotation,
     AnnotationRelease,
-    AnnotationVersion,
     Assembly,
-    AssemblyVersion,
     DetectionMethod,
     Modomics,
     RNAType,
@@ -37,10 +35,8 @@ class SetupService:
         "taxonomy.csv": Taxonomy,
         "ncbi_taxa.csv": Taxa,
         "assembly.csv": Assembly,
-        "assembly_version.csv": AssemblyVersion,
         "annotation_release.csv": AnnotationRelease,
         "annotation.csv": Annotation,
-        "annotation_version.csv": AnnotationVersion,
         "method.csv": DetectionMethod,
     }
     # NOTE: the order is load-bearing, cf. upsert_all. A table must come
@@ -100,9 +96,7 @@ class SetupService:
             # empty file, or none of the columns is a column of the table
             msg = f"TABLE {model.__tablename__} has no valid columns."
             raise Exception(msg)
-        if len(columns) == 1 and not (
-            name == "AssemblyVersion" or name == "AnnotationVersion"
-        ):
+        if len(columns) == 1:
             msg = (
                 f"Only {columns[0]} found in TABLE. At least id "
                 f"and one other column are required."

@@ -150,7 +150,7 @@ class EnsemblAssemblyClient:
         organism: str,
         source_assembly: str,
         target_assembly: str,
-        release: int,
+        release: str,
     ) -> str:
         """Construct the URL of a chain file.
 
@@ -172,7 +172,7 @@ class EnsemblAssemblyClient:
         )
 
     def get_dna_sequence_urls(
-        self, organism: str, assembly_name: str, chrom: str, release: int
+        self, organism: str, assembly_name: str, chrom: str, release: str
     ) -> list[str]:
         """Construct the candidate URLs of a chromosome DNA sequence file.
 
@@ -205,7 +205,7 @@ class EnsemblAssemblyClient:
         ]
 
     def get_annotation_file_url(
-        self, organism: str, release: int, fmt: str, file_name: str
+        self, organism: str, release: str, fmt: str, file_name: str
     ) -> str:
         """Construct the URL of an annotation file.
 

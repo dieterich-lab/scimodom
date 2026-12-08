@@ -27,6 +27,7 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Ensembl REST over https; release 116 (jun2026) is read from rest.ensembl.org, which has no archive host :issue:`157`
 - Ensembl 116 GTF files of non-vertebrates (fly, worm) are named after the Ensembl Genomes release (63) :issue:`157`
 - Database: pointer tables for the current assembly and annotation, annotation unique on (assembly, source, release), staging tables for upgrades :issue:`157`
+- The current assembly and annotation are read from the pointer tables; version tables and columns dropped; the release is a string (API, front end, manifest) :issue:`157`
 
 **Added**
 

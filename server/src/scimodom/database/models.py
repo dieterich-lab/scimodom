@@ -270,33 +270,11 @@ class Assembly(Base):
         ForeignKey("ncbi_taxa.id"),
         index=True,
     )
-    version: Mapped[str] = mapped_column(
-        String(12), nullable=False
-    )  # current is assembly_version.version_num
-
-    __table_args__ = (
-        UniqueConstraint(name, taxa_id, version, name="uq_assembly_ntv"),
-        CheckConstraint("LENGTH(version) = 12", name="version"),
-    )
+    # current is current_assembly.assembly_id
 
     inst_taxa: Mapped["Taxa"] = relationship(back_populates="assemblies")
     annotations: Mapped[list["Annotation"]] = relationship(
         back_populates="inst_assembly"
-    )
-
-
-class AssemblyVersion(Base):
-    """Assembly version."""
-
-    __tablename__ = "assembly_version"
-
-    version_num: Mapped[str] = mapped_column(String(12), primary_key=True)
-
-    __table_args__ = (
-        CheckConstraint(
-            "LENGTH(version_num) = 12",
-            name="version",
-        ),
     )
 
 
@@ -306,15 +284,13 @@ class Annotation(Base):
     __tablename__ = "annotation"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    release: Mapped[int] = mapped_column(nullable=False)
+    release: Mapped[str] = mapped_column(String(32), nullable=False)
     assembly_id: Mapped[int] = mapped_column(
         ForeignKey("assembly.id"),
         index=True,
     )
     source: Mapped[str] = mapped_column(String(128), nullable=False)
-    version: Mapped[str] = mapped_column(
-        String(12), nullable=False
-    )  # current is annotation_version.version_num
+    # current is current_annotation.annotation_id
 
     __table_args__ = (
         UniqueConstraint(
@@ -328,7 +304,6 @@ class Annotation(Base):
             ["annotation_release.source", "annotation_release.release"],
             name="fk_annotation_annotation_release",
         ),
-        CheckConstraint("LENGTH(version) = 12", name="version"),
     )
 
     inst_assembly: Mapped["Assembly"] = relationship(
@@ -346,7 +321,7 @@ class AnnotationRelease(Base):
     __tablename__ = "annotation_release"
 
     source: Mapped[str] = mapped_column(String(128), primary_key=True)
-    release: Mapped[int] = mapped_column(primary_key=True)
+    release: Mapped[str] = mapped_column(String(32), primary_key=True)
     archive: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
@@ -371,21 +346,6 @@ class CurrentAnnotation(Base):
     )
     source: Mapped[str] = mapped_column(String(128), primary_key=True)
     annotation_id: Mapped[int] = mapped_column(ForeignKey("annotation.id"), index=True)
-
-
-class AnnotationVersion(Base):
-    """Annotation version."""
-
-    __tablename__ = "annotation_version"
-
-    version_num: Mapped[str] = mapped_column(String(12), primary_key=True)
-
-    __table_args__ = (
-        CheckConstraint(
-            "LENGTH(version_num) = 12",
-            name="version",
-        ),
-    )
 
 
 class GenomicAnnotation(Base):
@@ -750,7 +710,7 @@ class Upgrade(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source: Mapped[str] = mapped_column(String(128), nullable=False)
-    release: Mapped[int] = mapped_column(nullable=False)
+    release: Mapped[str] = mapped_column(String(32), nullable=False)
     archive: Mapped[str | None] = mapped_column(String(128), nullable=True)
     state: Mapped[str] = mapped_column(String(32), nullable=False)
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)

@@ -37,7 +37,7 @@ EPILOG = f"Consult {DOCS_URL}#assembly-and-annotation"
 @click.option("--traceback", is_flag=True, help="Show traceback")
 @click.option(
     "--release",
-    type=click.INT,
+    type=click.STRING,
     required=True,
     help="Ensembl release",
 )
@@ -55,7 +55,7 @@ EPILOG = f"Consult {DOCS_URL}#assembly-and-annotation"
 def add_assembly(
     yes: bool,
     traceback: bool,
-    release: int,
+    release: str,
     archive: str,
     taxa_id: int,
 ):
@@ -126,7 +126,7 @@ def add_assembly(
 @click.option("--traceback", is_flag=True, help="Show traceback")
 @click.option(
     "--release",
-    type=click.INT,
+    type=click.STRING,
     required=True,
     help="Ensembl release",
 )
@@ -142,7 +142,7 @@ def add_assembly(
     help="Must reference a valid NCBI taxon",
 )
 def migrate_manifest(
-    yes: bool, traceback: bool, release: int, archive: str, taxa_id: int
+    yes: bool, traceback: bool, release: str, archive: str, taxa_id: int
 ):
     """Write the assembly manifest of an existing installation.
 

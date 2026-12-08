@@ -8,7 +8,7 @@ from sqlalchemy import select, func, and_
 from scimodom.database.models import (
     Annotation,
     Assembly,
-    AnnotationVersion,
+    CurrentAnnotation,
     Data,
     DataAnnotation,
     Dataset,
@@ -174,20 +174,16 @@ RECORDS = [
 class MockAnnotationService:
     def __init__(self, session):
         self._session = session
-        self._version = self._session.execute(
-            select(AnnotationVersion.version_num)
-        ).scalar_one()
 
     def get_current(
         self, annotation_source: AnnotationSource, taxa_id: int
     ) -> Annotation:
         return self._session.execute(
             select(Annotation)
-            .join(Assembly, Annotation.inst_assembly)
+            .join(CurrentAnnotation, CurrentAnnotation.annotation_id == Annotation.id)
             .where(
-                Assembly.taxa_id == taxa_id,
-                Annotation.source == annotation_source.value,
-                Annotation.version == self._version,
+                CurrentAnnotation.taxa_id == taxa_id,
+                CurrentAnnotation.source == annotation_source.value,
             )
         ).scalar_one()
 

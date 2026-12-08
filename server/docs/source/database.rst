@@ -142,18 +142,18 @@ Assemblies and annotations for the current version must be available, see `Flask
 Assembly
 ^^^^^^^^
 
-Available assemblies for different organisms are grouped into an ``assembly_version``, which defines the assemblies used in **Sci-ModoM** (w/o patch number/minor release). This version is recorded in a table of the same name. Assemblies are *tagged* by version numbers, in case more than one is available per organism. The current ``assembly_version`` prevails. The Ensembl snapshot the assembly files were obtained from is recorded in the assembly manifest.
+More than one assembly can be available per organism, *e.g.* to lift over from. The current assembly of an organism is recorded in ``current_assembly``, one row per organism. The Ensembl snapshot the assembly files were obtained from is recorded in the assembly manifest.
 
 How does it work?
 
 * When a new project is added, assembly information is required. If the assembly is already available, nothing is done. If not, a new
-  assembly is added. This has no effect on the database ``assembly_version``, but merely downloads chain files allowing to lift over
-  data to the current ``assembly_version``. Chain files are stored with their target assembly, under ``chain/``, *e.g.*
+  assembly is added. This has no effect on ``current_assembly``, but merely downloads chain files allowing to lift over
+  data to the current assembly. Chain files are stored with their target assembly, under ``chain/``, *e.g.*
   ``assembly/Homo_sapiens/GRCh38/chain/GRCh37_to_GRCh38.chain.gz``. Chain files at their former location, with their source
   assembly, are still used, but are not moved. If a download fails, only the file being created is removed.
 
 * During data upload, records from contigs/scaffolds are discarded (only records from chromosomes are kept). Dataset that are not matching
-  the current database ``assembly_version`` are lifted over.
+  the current assembly are lifted over.
 
 .. important::
 
@@ -164,7 +164,7 @@ How does it work?
 Annotation
 ^^^^^^^^^^
 
-Available annotations are grouped into an ``annotation_version``, which defines the annotations used in **Sci-ModoM**. This version is recorded in a table of the same name. Annotations are *tagged* by version numbers, in case more than one is available per organism. The current ``annotation_version`` prevails. An annotation references the assembly it is in the coordinate system of, so that dependency is recorded in the database rather than left to the file system. The release is a property of the annotation: it is no longer checked against a global value, and nothing requires every organism to be on the same one.
+More than one annotation can be available per organism and source. The current annotation of an organism is recorded in ``current_annotation``, one row per organism and source. An annotation is identified by its assembly, source, and release; the release is a string. An annotation references the assembly it is in the coordinate system of, so that dependency is recorded in the database rather than left to the file system. The release is a property of the annotation: it is no longer checked against a global value, and nothing requires every organism to be on the same one.
 
 How does it work?
 
@@ -190,7 +190,7 @@ Database upgrade
 
 
 * Give the Ensembl release and archive to the upgrade method; they are no longer held in the Ensembl enumeration.
-* Update ``assembly_version``, ``assembly``, ``annotation_version``, and ``annotation``, or only the latter two tables if performing
+* Update ``assembly``, ``current_assembly``, ``annotation``, and ``current_annotation``, or only the latter two tables if performing
   an annotation-only upgrade.
 * Update ``genomic_annotation`` and ``data_annotation``.
 

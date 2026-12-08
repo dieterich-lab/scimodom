@@ -27,7 +27,7 @@ test('getAssembliesByTaxaId calls /catalogs/assemblies and returns the array', a
       taxa_id: 123,
       taxa_name: 'Homo sapiens',
       current: true,
-      source: { provider: 'ensembl', release: 110, archive: 'jul2023' }
+      source: { provider: 'ensembl', release: '110', archive: 'jul2023' }
     }
   ]
   mockedHandle.mockResolvedValueOnce(expected)

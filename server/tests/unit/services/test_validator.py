@@ -147,21 +147,18 @@ def _get_validator_service(
                 name="GRCh38",
                 alt_name="hg38",
                 taxa_id=9606,
-                version="GcatSmFcytpU",
             ),
             2: Assembly(
                 id=2,
                 name="GRCm38",
                 alt_name="mm10",
                 taxa_id=10090,
-                version="GcatSmFcytpU",
             ),
             3: Assembly(
                 id=3,
                 name="GRCh37",
                 alt_name="hg19",
                 taxa_id=9606,
-                version="J9dit7Tfc6Sb",
             ),
         }
     assemblies_by_name = defaultdict(dict)

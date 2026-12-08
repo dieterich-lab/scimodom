@@ -27,8 +27,7 @@ def test_strand():
 def test_identifiers():
     assert Identifiers.SMID.length == 8
     assert Identifiers.EUFID.length == 12
-    assert Identifiers.ASSEMBLY.length == 12
-    assert len(Identifiers) == 3
+    assert len(Identifiers) == 2
 
 
 def test_import_limits():

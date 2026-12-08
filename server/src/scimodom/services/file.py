@@ -36,8 +36,8 @@ from scimodom.config import get_config
 from scimodom.database.database import get_session
 from scimodom.database.models import (
     Assembly,
-    AssemblyVersion,
     BamFile,
+    CurrentAssembly,
     Dataset,
     Taxa,
 )
@@ -240,7 +240,7 @@ class FileService:
         self,
         taxa_id: int,
         source: str,
-        release: int,
+        release: str,
         assembly_name: str | None = None,
     ) -> Path:
         """Construct path to the annotation files of one source and release.
@@ -262,7 +262,7 @@ class FileService:
         self,
         taxa_id: int,
         source: str,
-        release: int,
+        release: str,
         assembly_name: str | None = None,
     ) -> Path:
         """Create the annotation directory of one source and release.
@@ -852,8 +852,8 @@ class FileService:
     def _get_current_assembly_name_from_taxa_id(self, taxa_id: int) -> str:
         return self._session.execute(
             select(Assembly.name)
-            .join(AssemblyVersion, Assembly.version == AssemblyVersion.version_num)
-            .where(Assembly.taxa_id == taxa_id)
+            .join(CurrentAssembly, CurrentAssembly.assembly_id == Assembly.id)
+            .where(CurrentAssembly.taxa_id == taxa_id)
         ).scalar_one()
 
     # uploaded files

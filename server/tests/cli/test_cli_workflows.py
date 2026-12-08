@@ -147,7 +147,7 @@ def test_add_project_assembly_not_found(mocker, test_runner):
 
 # assembly add
 
-ASSEMBLY_PLAN = AssemblyProvisioningPlan(1, 9606, "GRCh38", 110, "jul2023")
+ASSEMBLY_PLAN = AssemblyProvisioningPlan(1, 9606, "GRCh38", "110", "jul2023")
 
 
 @pytest.fixture
@@ -180,7 +180,7 @@ def test_assembly_add(test_runner, provisioning_service):
     assert result.exit_code == 0
     assert "done with GRCh37" in result.output
     provisioning_service.plan.assert_called_once_with(
-        9606, release=110, archive="jul2023"
+        9606, release="110", archive="jul2023"
     )
 
 

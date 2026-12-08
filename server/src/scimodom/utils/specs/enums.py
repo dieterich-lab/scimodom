@@ -39,7 +39,6 @@ class Identifiers(Enum):
 
     SMID = IntValue(8)
     EUFID = IntValue(12)
-    ASSEMBLY = IntValue(12)
 
     @property
     def length(self):

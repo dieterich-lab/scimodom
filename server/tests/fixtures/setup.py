@@ -6,10 +6,10 @@ from scimodom.database.models import (
     Taxonomy,
     Taxa,
     Assembly,
-    AssemblyVersion,
     Annotation,
     AnnotationRelease,
-    AnnotationVersion,
+    CurrentAnnotation,
+    CurrentAssembly,
     DetectionMethod,
 )
 
@@ -76,43 +76,31 @@ def setup(Session):
         ),
     ]
     add.extend(taxa)
-    assembly_version = [
-        AssemblyVersion(version_num="GcatSmFcytpU"),
-    ]
-    add.extend(assembly_version)
     assembly = [
-        Assembly(
-            id=1, name="GRCh38", alt_name="hg38", taxa_id=9606, version="GcatSmFcytpU"
-        ),
-        Assembly(
-            id=2, name="GRCm38", alt_name="mm10", taxa_id=10090, version="GcatSmFcytpU"
-        ),
-        Assembly(
-            id=3, name="GRCh37", alt_name="hg19", taxa_id=9606, version="J9dit7Tfc6Sb"
-        ),
+        Assembly(id=1, name="GRCh38", alt_name="hg38", taxa_id=9606),
+        Assembly(id=2, name="GRCm38", alt_name="mm10", taxa_id=10090),
+        Assembly(id=3, name="GRCh37", alt_name="hg19", taxa_id=9606),
     ]
     add.extend(assembly)
-    annotation_version = [
-        AnnotationVersion(version_num="EyRBnPeVwbzW"),
-    ]
-    add.extend(annotation_version)
     annotation_release = [
-        AnnotationRelease(source="ensembl", release=110, archive="jul2023"),
-        AnnotationRelease(source="ensembl", release=109, archive="feb2023"),
+        AnnotationRelease(source="ensembl", release="110", archive="jul2023"),
+        AnnotationRelease(source="ensembl", release="109", archive="feb2023"),
     ]
     add.extend(annotation_release)
     annotation = [
-        Annotation(
-            release=110, assembly_id=1, source="ensembl", version="EyRBnPeVwbzW"
-        ),
-        Annotation(
-            release=110, assembly_id=2, source="ensembl", version="EyRBnPeVwbzW"
-        ),
-        Annotation(
-            release=109, assembly_id=1, source="ensembl", version="A8syx5TzWlK0"
-        ),
+        Annotation(id=1, release="110", assembly_id=1, source="ensembl"),
+        Annotation(id=2, release="110", assembly_id=2, source="ensembl"),
+        Annotation(id=3, release="109", assembly_id=1, source="ensembl"),
     ]
     add.extend(annotation)
+    # GRCh37 and release 109 are not current
+    current = [
+        CurrentAssembly(taxa_id=9606, assembly_id=1),
+        CurrentAssembly(taxa_id=10090, assembly_id=2),
+        CurrentAnnotation(taxa_id=9606, source="ensembl", annotation_id=1),
+        CurrentAnnotation(taxa_id=10090, source="ensembl", annotation_id=2),
+    ]
+    add.extend(current)
     method = [
         DetectionMethod(
             id="0ee048bc", cls="NGS 2nd generation", meth="Chemical-assisted sequencing"

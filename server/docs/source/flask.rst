@@ -25,10 +25,8 @@ The command ``flask setup upsert [FILE_NAME]...`` performs an ``INSERT... ON DUP
         "taxonomy.csv": Taxonomy,
         "ncbi_taxa.csv": Taxa,
         "assembly.csv": Assembly,
-        "assembly_version.csv": AssemblyVersion,
         "annotation_release.csv": AnnotationRelease,
         "annotation.csv": Annotation,
-        "annotation_version.csv": AnnotationVersion,
         "method.csv": DetectionMethod,
     }
 
@@ -55,9 +53,9 @@ For example:
 
 .. code-block:: bash
 
-    id,name,alt_name,taxa_id,version
-    1,GRCh38,hg38,9606,K9FeTPiZ4abQ
-    2,GRCm39,mm39,10090,K9FeTPiZ4abQ
+    id,name,alt_name,taxa_id
+    1,GRCh38,hg38,9606
+    2,GRCm39,mm39,10090
 
 * *annotation_release.csv* with column names taken from the corresponding declarative model *AnnotationRelease*
 
@@ -74,14 +72,14 @@ a release declared here.
 
 .. code-block:: bash
 
-    id,release,assembly_id,source,version
-    1,110,1,ensembl,cp6qKL4t4Wws
-    2,110,2,ensembl,cp6qKL4t4Wws
+    id,release,assembly_id,source
+    1,110,1,ensembl
+    2,110,2,ensembl
 
-where *version* for assembly and annotation must match the current version specified in *assembly_version.csv* and *annotation_version.csv*, respectively.
+The current assembly and annotation of an organism are recorded in ``current_assembly`` and ``current_annotation``, not in these files.
 
 An annotation references the assembly it is in the coordinate system of, not a taxa: the taxa is reached through the
-assembly. The *assembly_id* of an annotation must be an assembly of the current assembly version. The *(source, release)*
+assembly. The *assembly_id* of a current annotation must be the current assembly of its organism. The *(source, release)*
 of an annotation must have a row in *annotation_release.csv*, which records where that provider serves that release;
 Ensembl publishes the mapping of a release onto its archive as an HTML list only, so it cannot be derived.
 
@@ -117,7 +115,7 @@ For example, to create the human assembly and annotation data files
     flask assembly add --release 110 --archive jul2023 9606
     flask annotation --source ensembl 9606
 
-where ``TAXA_ID=9606`` matches the value from *Taxa*, as initially specified in *ncbi_taxa.csv*. Exactly one assembly of an organism matches the current version; there is no way to provision an assembly that is not the current one.
+where ``TAXA_ID=9606`` matches the value from *Taxa*, as initially specified in *ncbi_taxa.csv*. Exactly one assembly of an organism is current; there is no way to provision an assembly that is not the current one.
 
 Data is written to ``DATA_PATH`` (development) or ``HOST_DATA_DIR`` (production).
 

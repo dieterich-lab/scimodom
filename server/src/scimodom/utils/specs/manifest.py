@@ -9,7 +9,7 @@ MANIFEST_SCHEMA_VERSION = 1
 def build_manifest(
     assembly_info: dict[str, Any],
     provider: str,
-    release: int,
+    release: str,
     archive: str,
     data_release_response: dict[str, Any] | None = None,
     fetched_at: str | None = None,
@@ -59,13 +59,14 @@ def get_provider(manifest: dict[str, Any]) -> str:
     return manifest["source"]["provider"]
 
 
-def get_release(manifest: dict[str, Any]) -> int:
+def get_release(manifest: dict[str, Any]) -> str:
     """Get the release an assembly was installed from.
 
     :param manifest: Manifest
-    :return: Release
+    :return: Release, as a string also for manifests written with
+    a number
     """
-    return manifest["source"]["release"]
+    return str(manifest["source"]["release"])
 
 
 def get_archive(manifest: dict[str, Any]) -> str:

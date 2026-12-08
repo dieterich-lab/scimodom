@@ -16,9 +16,9 @@ from scimodom.database.models import (
     Dataset,
     Data,
     Assembly,
-    AssemblyVersion,
     Annotation,
-    AnnotationVersion,
+    CurrentAnnotation,
+    CurrentAssembly,
 )
 from scimodom.utils.specs.euf import EUF_VERSION
 
@@ -71,19 +71,19 @@ class Exporter:
     def _get_assembly(self, taxa_id) -> str:
         return self._session.execute(
             select(Assembly.name)
-            .join(AssemblyVersion, Assembly.version == AssemblyVersion.version_num)
-            .where(Assembly.taxa_id == taxa_id)
+            .join(CurrentAssembly, CurrentAssembly.assembly_id == Assembly.id)
+            .where(CurrentAssembly.taxa_id == taxa_id)
         ).scalar_one()
 
-    def _get_annotation_version(self, taxa_id) -> int:
+    def _get_annotation_version(self, taxa_id) -> str:
         # TODO: annotation source
         return self._session.execute(
             select(Annotation.release)
-            .join(
-                AnnotationVersion, Annotation.version == AnnotationVersion.version_num
+            .join(CurrentAnnotation, CurrentAnnotation.annotation_id == Annotation.id)
+            .where(
+                CurrentAnnotation.taxa_id == taxa_id,
+                CurrentAnnotation.source == "ensembl",
             )
-            .join(Assembly, Annotation.inst_assembly)
-            .where(Assembly.taxa_id == taxa_id, Annotation.source == "ensembl")
         ).scalar_one()
 
     def _get_modification_names(self, dataset: Dataset) -> str:

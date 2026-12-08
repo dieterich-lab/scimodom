@@ -30,7 +30,7 @@ class AssemblyProvisioningPlan:
     assembly_id: int
     taxa_id: int
     assembly_name: str
-    release: int
+    release: str
     archive: str
 
 
@@ -63,7 +63,7 @@ class AssemblyProvisioningService:
         self._assembly_service = assembly_service
 
     def plan(
-        self, taxa_id: int, release: int, archive: str
+        self, taxa_id: int, release: str, archive: str
     ) -> AssemblyProvisioningPlan:
         """Resolve the current assembly for taxa_id.
 

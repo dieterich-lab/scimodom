@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from scimodom.database.models import (
     AnnotationRelease,
     Annotation,
-    AnnotationVersion,
+    CurrentAnnotation,
     GenomicAnnotation,
 )
 from scimodom.services.annotation import (
@@ -107,21 +107,13 @@ def _get_ensembl_annotation_service(
 # tests
 
 
-def test_init(Session):
-    with Session() as session, session.begin():
-        session.add(AnnotationVersion(version_num="EyRBnPeVwbzW"))
-    service = _get_ensembl_annotation_service(Session)
-    assert service._version == "EyRBnPeVwbzW"
-
-
 def test_get_current(Session, setup, mocker):
     service = _get_ensembl_annotation_service(Session)
     annotation = service.get_current(9606)
-    assert annotation.release == 110
+    assert annotation.release == "110"
     assert annotation.inst_assembly.name == "GRCh38"
     assert annotation.inst_assembly.taxa_id == 9606
     assert annotation.source == "ensembl"
-    assert annotation.version == "EyRBnPeVwbzW"
 
 
 def test_get_annotation_any_release(Session, setup, mocker):
@@ -130,21 +122,19 @@ def test_get_annotation_any_release(Session, setup, mocker):
     # every organism into lockstep. A second release on the same
     # assembly is what an annotation-only upgrade produces.
     with Session() as session, session.begin():
-        session.execute(
-            update(Annotation)
-            .where(Annotation.version == "EyRBnPeVwbzW", Annotation.assembly_id == 1)
-            .values(release=111)
+        session.add(
+            AnnotationRelease(source="ensembl", release="111", archive="jan2024")
         )
-        session.add(AnnotationRelease(source="ensembl", release=111, archive="jan2024"))
+        session.execute(
+            update(Annotation).where(Annotation.id == 1).values(release="111")
+        )
     service = _get_ensembl_annotation_service(Session)
     annotation = service.get_current(9606)
-    assert annotation.release == 111
+    assert annotation.release == "111"
     assert annotation.inst_assembly.name == "GRCh38"
 
 
 def test_get_annotation_fail(Session):
-    with Session() as session, session.begin():
-        session.add(AnnotationVersion(version_num="EyRBnPeVwbzW"))
     service = _get_ensembl_annotation_service(Session)
     with pytest.raises(AnnotationNotFoundError) as exc:
         service.get_current(9606)
@@ -258,33 +248,35 @@ def test_release_path_follows_the_annotation_not_the_current_assembly(
     with Session() as session, session.begin():
         # GRCh37 (id 3) is not the current assembly
         session.execute(
-            update(Annotation).where(Annotation.release == 109).values(assembly_id=3)
+            update(Annotation).where(Annotation.release == "109").values(assembly_id=3)
         )
     service = _get_ensembl_annotation_service(Session)
     current = service.get_current_by_taxa_and_source(9606, "ensembl")
-    assert current.release == 110
+    assert current.release == "110"
     assert service.get_release_path(current) == Path(
         "/data", "annotation", "Homo_sapiens", "GRCh38", "ensembl", "110"
     )
     old_annotation = service._session.execute(
-        select(Annotation).where(Annotation.release == 109)
+        select(Annotation).where(Annotation.release == "109")
     ).scalar_one()
     assert service.get_release_path(old_annotation) == Path(
         "/data", "annotation", "Homo_sapiens", "GRCh37", "ensembl", "109"
     )
 
 
-def test_annotation_version_is_read_on_each_access(Session, setup):
-    # an upgrade changes the current version; a service built once at
-    # start-up must not keep handing out the version it saw then
+def test_current_annotation_is_read_on_each_access(Session, setup):
+    # an upgrade moves the pointer; a service built once at start-up
+    # must not keep handing out the annotation it saw then
     service = _get_ensembl_annotation_service(Session)
-    assert service.get_current(9606).release == 110
+    assert service.get_current(9606).release == "110"
     service._session.execute(
-        update(AnnotationVersion).values(version_num="A8syx5TzWlK0")
+        update(CurrentAnnotation)
+        .where(CurrentAnnotation.taxa_id == 9606)
+        .values(annotation_id=3)
     )
     service._session.commit()
     # same service instance, no rebuild
-    assert service.get_current(9606).release == 109
+    assert service.get_current(9606).release == "109"
 
 
 # catalog
@@ -296,7 +288,7 @@ def test_get_annotations(Session, setup):  # noqa
         {
             "id": 1,
             "source": "ensembl",
-            "release": 110,
+            "release": "110",
             "archive": "jul2023",
             "browse_url": "https://jul2023.archive.ensembl.org/Homo_sapiens",
             "assembly_id": 1,
@@ -307,7 +299,7 @@ def test_get_annotations(Session, setup):  # noqa
         {
             "id": 2,
             "source": "ensembl",
-            "release": 110,
+            "release": "110",
             "archive": "jul2023",
             "browse_url": "https://jul2023.archive.ensembl.org/Mus_musculus",
             "assembly_id": 2,
@@ -327,22 +319,24 @@ def test_get_annotations_excludes_superseded(Session, setup):  # noqa
     # the fixture holds a release 109 annotation of a past version;
     # it has no data in the database and must not be reported
     service = _get_ensembl_annotation_service(Session)
-    assert [row["release"] for row in service.get_annotations()] == [110, 110]
+    assert [row["release"] for row in service.get_annotations()] == ["110", "110"]
 
 
-def test_get_annotations_follows_the_annotation_version(Session, setup):  # noqa
+def test_get_annotations_follows_the_current_annotation(Session, setup):  # noqa
     # an annotation-only upgrade retires release 110 for release 109:
     # the catalog reports the new release and its archive, without
     # the service being rebuilt
     service = _get_ensembl_annotation_service(Session)
-    assert service.get_annotations(9606)[0]["release"] == 110
-    # an upgrade bumps the version rather than rewriting the rows
+    assert service.get_annotations(9606)[0]["release"] == "110"
+    # an upgrade moves the pointer rather than rewriting the rows
     service._session.execute(
-        update(AnnotationVersion).values(version_num="A8syx5TzWlK0")
+        update(CurrentAnnotation)
+        .where(CurrentAnnotation.taxa_id == 9606)
+        .values(annotation_id=3)
     )
     service._session.commit()
     row = service.get_annotations(9606)[0]
-    assert row["release"] == 109
+    assert row["release"] == "109"
     assert row["browse_url"] == "https://feb2023.archive.ensembl.org/Homo_sapiens"
 
 
@@ -351,7 +345,7 @@ def test_get_annotations_without_archive(Session, setup):  # noqa
     service = _get_ensembl_annotation_service(Session)
     service._session.execute(
         update(AnnotationRelease)
-        .where(AnnotationRelease.release == 110)
+        .where(AnnotationRelease.release == "110")
         .values(archive=None)
     )
     service._session.commit()

@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from requests.exceptions import HTTPError
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
 
 from scimodom.database.database import get_session
-from scimodom.database.models import Assembly, AssemblyVersion, Taxa
+from scimodom.database.models import Assembly, CurrentAssembly, Taxa
 from scimodom.services.ensembl import (
     EnsemblAssemblyClient,
     get_ensembl_assembly_client,
@@ -23,7 +23,6 @@ from scimodom.services.web import WebService, get_web_service, is_not_found
 from scimodom.utils.specs.enums import (
     AnnotationSource,
     AssemblyFileType,
-    Identifiers,
     ImportLimits,
 )
 from scimodom.utils.specs.manifest import (
@@ -33,7 +32,6 @@ from scimodom.utils.specs.manifest import (
     get_provider,
     get_release,
 )
-from scimodom.utils.utils import gen_short_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -90,41 +88,35 @@ class AssemblyService:
         self._file_service = file_service
         self._ensembl_client = ensembl_client
 
-    @property
-    def _version(self) -> str:
-        """Current assembly version.
-
-        This is read from the database on each access (not cached).
-        """
-        return self._session.execute(
-            select(AssemblyVersion.version_num),
-        ).scalar_one()
-
     def is_current_assembly(self, assembly: Assembly) -> bool:
-        """Check if assembly version matches current version.
+        """Check if an assembly is the current one of its taxon.
+
+        This is read from the database on each call (not cached).
 
         :param assembly: Assembly instance
-        :return: True if assembly version is
-        the same as database version, else False
+        :return: True if current_assembly points to it, else False
         """
-        return assembly.version == self._version
+        current = self._session.get(CurrentAssembly, assembly.taxa_id)
+        return current is not None and current.assembly_id == assembly.id
 
     def get_current(self, taxa_id: int) -> Assembly:
         """Retrieve the current assembly for taxa_id.
 
         :param taxa_id: NCBI taxon
-        :raise NoResultFound: If no assembly for the current version
+        :raise NoResultFound: If no current assembly
         :return: Assembly
         """
         return self._session.execute(
-            select(Assembly).filter_by(taxa_id=taxa_id, version=self._version)
+            select(Assembly)
+            .join(CurrentAssembly, CurrentAssembly.assembly_id == Assembly.id)
+            .where(CurrentAssembly.taxa_id == taxa_id)
         ).scalar_one()
 
     def get_name_for_version(self, taxa_id: int) -> str:
-        """Get assembly name for current version.
+        """Get the name of the current assembly.
 
         :param taxa_id: NCBI taxon
-        :raise NoResultFound: If no assembly for the current version
+        :raise NoResultFound: If no current assembly
         :return: Assembly name
         """
         return self.get_current(taxa_id).name
@@ -170,14 +162,16 @@ class AssemblyService:
         for the others only, or None for all of them
         :return: Assemblies
         """
-        version = self._version
-        query = select(Assembly, Taxa).join(Taxa, Assembly.inst_taxa)
+        is_current = CurrentAssembly.assembly_id.is_not(None)
+        query = (
+            select(Assembly, Taxa, is_current.label("current"))
+            .join(Taxa, Assembly.inst_taxa)
+            .outerjoin(CurrentAssembly, CurrentAssembly.assembly_id == Assembly.id)
+        )
         if taxa_id is not None:
             query = query.where(Assembly.taxa_id == taxa_id)
         if current is not None:
-            query = query.where(
-                Assembly.version == version if current else Assembly.version != version
-            )
+            query = query.where(is_current if current else ~is_current)
 
         sources: dict[int, dict | None] = {}
         catalog = []
@@ -195,14 +189,14 @@ class AssemblyService:
                     "alt_name": row.Assembly.alt_name,
                     "taxa_id": row.Assembly.taxa_id,
                     "taxa_name": row.Taxa.name,
-                    "current": row.Assembly.version == version,
+                    "current": bool(row.current),
                     "source": sources[row.Assembly.taxa_id],
                 }
             )
         return catalog
 
     def get_chroms(self, taxa_id: int) -> list[dict[str, str | int]]:
-        """Get the content of `CHROM file` for the current version.
+        """Get the content of `CHROM file` of the current assembly.
 
         :param taxa_id: NCBI taxon
         :raise AssemblyNotFoundError: If no current assembly
@@ -315,10 +309,10 @@ class AssemblyService:
     def create_current(
         self,
         assembly: Assembly,
-        release: int,
+        release: str,
         archive: str,
     ) -> None:
-        """Create directory and files for the current assembly version.
+        """Create directory and files for the current assembly.
 
         There is no manifest to read the snapshot from yet, so the
         caller must state which one is being installed.
@@ -326,15 +320,14 @@ class AssemblyService:
         :param assembly: Current assembly
         :param release: Ensembl release to obtain the files from
         :param archive: Ensembl archive to obtain the files from
-        :raise AssemblyVersionError: If not current version, or if the
+        :raise AssemblyVersionError: If not the current assembly, or if the
         archive does not serve the requested release.
         :raise AssemblyAbortedError: If fail to create files.
         """
         if not self.is_current_assembly(assembly):
             raise AssemblyVersionError(
-                f"Version mismatch for '{assembly.name}': "
-                f"Version is '{assembly.version}', "
-                f"but database provides '{self._version}'"
+                f"'{assembly.name}' is not the current assembly of taxon "
+                f"'{assembly.taxa_id}'."
             )
 
         if self._file_service.check_if_assembly_exists(
@@ -344,7 +337,7 @@ class AssemblyService:
             return
 
         logger.info(
-            f"Setting up assembly '{assembly.name}' for current version "
+            f"Setting up current assembly '{assembly.name}' "
             f"from Ensembl release {release} ({archive})..."
         )
 
@@ -379,7 +372,7 @@ class AssemblyService:
     def migrate_manifest(
         self,
         taxa_id: int,
-        release: int,
+        release: str,
         archive: str,
     ) -> Path:
         """Write the manifest of an existing assembly from its legacy files.
@@ -423,7 +416,7 @@ class AssemblyService:
         self,
         taxa_id: int,
         assembly_name: str,
-        release: int,
+        release: str,
     ) -> None:
         logger.info(f"Setting up a new assembly for '{assembly_name}'...")
         try:
@@ -455,18 +448,7 @@ class AssemblyService:
         try:
             self.get_by_taxa_and_name(taxa_id, assembly_name)
         except NoResultFound:
-            version_nums = (
-                self._session.execute(select(func.distinct(Assembly.version)))
-                .scalars()
-                .all()
-            )
-            version_num = gen_short_uuid(
-                Identifiers.ASSEMBLY.length,
-                version_nums,
-            )
-            assembly = Assembly(
-                name=assembly_name, taxa_id=taxa_id, version=version_num
-            )
+            assembly = Assembly(name=assembly_name, taxa_id=taxa_id)
             self._session.add(assembly)
             self._session.commit()
 
@@ -504,11 +486,12 @@ class AssemblyService:
             select(Taxa.name).filter_by(id=taxa_id)
         ).scalar_one()
 
-    def _validate_release(self, archive: str, release: int) -> dict:
+    def _validate_release(self, archive: str, release: str) -> dict:
         # info/data can contain more than one release...
         response = self._ensembl_client.get_data_release(archive)
+        # reported as numbers
         reported = response.get("releases", [])
-        if release not in reported:
+        if release not in [str(r) for r in reported]:
             raise AssemblyVersionError(
                 f"Ensembl archive '{archive}' serves release(s) "
                 f"{reported or 'none'}, but release '{release}' was requested."
@@ -538,14 +521,14 @@ class AssemblyService:
 
         return self._ensembl_client.get_assembly_info(gene_build)
 
-    def _handle_dna_sequences(self, assembly: Assembly, release: int):
+    def _handle_dna_sequences(self, assembly: Assembly, release: str):
         organism = self._get_organism(assembly.taxa_id)
         for chrom in self._get_seqids(assembly.taxa_id):
             self._download_dna_sequence(assembly, organism, chrom, release)
             self._file_service.index_dna_sequence_file(assembly.taxa_id, chrom)
 
     def _download_dna_sequence(
-        self, assembly: Assembly, organism: str, chrom: str, release: int
+        self, assembly: Assembly, organism: str, chrom: str, release: str
     ) -> None:
         # fall back from "chromosome" to "primary_assembly" only on a 404
         urls = self._ensembl_client.get_dna_sequence_urls(
@@ -579,7 +562,7 @@ class AssemblyService:
         self,
         taxa_id: int,
         assembly_info: dict,
-        release: int,
+        release: str,
         archive: str,
         data_release_response: dict | None = None,
     ) -> None:
@@ -607,7 +590,7 @@ class AssemblyService:
             "archive": get_archive(manifest),
         }
 
-    def _get_installed_release(self, taxa_id: int) -> int:
+    def _get_installed_release(self, taxa_id: int) -> str:
         return get_release(self._read_manifest(taxa_id))
 
     def _open_assembly_file(

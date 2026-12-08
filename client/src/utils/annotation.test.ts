@@ -6,7 +6,7 @@ function annotation(overrides: Partial<Annotation> = {}): Annotation {
   return {
     id: 1,
     source: 'ensembl',
-    release: 110,
+    release: '110',
     archive: 'jul2023',
     browse_url: 'https://jul2023.archive.ensembl.org/Homo_sapiens',
     assembly_id: 1,
@@ -34,7 +34,7 @@ test('formatAssemblies names each assembly with its organism', () => {
 
 test('formatAssemblies reports an assembly once however it is annotated', () => {
   expect(
-    formatAssemblies([annotation(), annotation({ id: 2, source: 'gtrnadb', release: 19 })])
+    formatAssemblies([annotation(), annotation({ id: 2, source: 'gtrnadb', release: '19' })])
   ).toBe('GRCh38 (Homo sapiens)')
 })
 
@@ -53,7 +53,7 @@ test('formatReleases reports one entry per source and release', () => {
         taxa_name: 'Mus musculus',
         assembly_name: 'GRCm39'
       }),
-      annotation({ id: 3, source: 'gtrnadb', release: 19, archive: null, browse_url: null })
+      annotation({ id: 3, source: 'gtrnadb', release: '19', archive: null, browse_url: null })
     ])
   ).toBe('Ensembl release 110 and GtRNAdb release 19')
 })

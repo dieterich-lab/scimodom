@@ -378,7 +378,7 @@ components:
           type: string
           description: Reference data provider e.g. `ensembl`
         release:
-          type: integer
+          type: string
           description: Release of `provider` the files were obtained from
         archive:
           type: string
@@ -407,7 +407,7 @@ components:
             type: string
             description: Annotation source e.g. `ensembl`
           release:
-            type: integer
+            type: string
             description: Release of `source` the annotation comes from
           archive:
             type: string
