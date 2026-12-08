@@ -4,6 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     DateTime,
     Enum,
@@ -319,8 +320,8 @@ class Annotation(Base):
         UniqueConstraint(
             assembly_id,
             source,
-            version,
-            name="uq_annotation_asv",
+            release,
+            name="uq_annotation_asr",
         ),
         ForeignKeyConstraint(
             ["source", "release"],
@@ -347,6 +348,29 @@ class AnnotationRelease(Base):
     source: Mapped[str] = mapped_column(String(128), primary_key=True)
     release: Mapped[int] = mapped_column(primary_key=True)
     archive: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class CurrentAssembly(Base):
+    """Current assembly of a taxon."""
+
+    __tablename__ = "current_assembly"
+
+    taxa_id: Mapped[int] = mapped_column(
+        ForeignKey("ncbi_taxa.id"), primary_key=True, autoincrement=False
+    )
+    assembly_id: Mapped[int] = mapped_column(ForeignKey("assembly.id"), index=True)
+
+
+class CurrentAnnotation(Base):
+    """Current annotation of a taxon, per source."""
+
+    __tablename__ = "current_annotation"
+
+    taxa_id: Mapped[int] = mapped_column(
+        ForeignKey("ncbi_taxa.id"), primary_key=True, autoincrement=False
+    )
+    source: Mapped[str] = mapped_column(String(128), primary_key=True)
+    annotation_id: Mapped[int] = mapped_column(ForeignKey("annotation.id"), index=True)
 
 
 class AnnotationVersion(Base):
@@ -710,3 +734,114 @@ class UserProjectAssociation(Base):
     )
 
     __table_args__ = (UniqueConstraint(user_id, project_id),)
+
+
+# Upgrade (#157): one upgrade at a time. The upgrade_* staging tables
+# have no foreign keys to the live tables, so that they can be
+# truncated after a switch or an abort; upgrade itself is kept as the
+# history of upgrades. Error codes are stable: their messages, and the
+# details of an error, are not stored (see the upgrade log).
+
+
+class Upgrade(Base):
+    """Annotation or assembly upgrade."""
+
+    __tablename__ = "upgrade"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(String(128), nullable=False)
+    release: Mapped[int] = mapped_column(nullable=False)
+    archive: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    plan: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    summary: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class UpgradeDataset(Base):
+    """Staging: state of a dataset in an upgrade."""
+
+    __tablename__ = "upgrade_dataset"
+
+    upgrade_id: Mapped[int] = mapped_column(
+        ForeignKey("upgrade.id"), primary_key=True, autoincrement=False
+    )
+    dataset_id: Mapped[str] = mapped_column(String(12), primary_key=True)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    summary: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class UpgradeGenomicAnnotation(Base):
+    """Staging: genomic_annotation."""
+
+    __tablename__ = "upgrade_genomic_annotation"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True, autoincrement=False)
+    annotation_id: Mapped[int] = mapped_column(nullable=False)
+    name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    biotype: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class UpgradeDataAnnotation(Base):
+    """Staging: data_annotation."""
+
+    __tablename__ = "upgrade_data_annotation"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    data_id: Mapped[int] = mapped_column(nullable=False)
+    gene_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    feature: Mapped[str] = mapped_column(String(32), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            data_id, gene_id, feature, name="uq_upgrade_data_annotation_dgf"
+        ),
+    )
+
+
+class UpgradeData(Base):
+    """Staging: data, with the IDs of the live rows."""
+
+    __tablename__ = "upgrade_data"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    dataset_id: Mapped[str] = mapped_column(String(12), nullable=False)
+    modification_id: Mapped[int] = mapped_column(nullable=False)
+    chrom: Mapped[str] = mapped_column(String(128), nullable=False)
+    start: Mapped[int] = mapped_column(nullable=False)
+    end: Mapped[int] = mapped_column(nullable=False)
+    name: Mapped[str] = mapped_column(String(32), nullable=False)
+    score: Mapped[int] = mapped_column(nullable=False)
+    strand: Mapped[Strand] = mapped_column(Enum(Strand), nullable=False)
+    thick_start: Mapped[int] = mapped_column(nullable=False)
+    thick_end: Mapped[int] = mapped_column(nullable=False)
+    item_rgb: Mapped[str] = mapped_column(String(128), nullable=False)
+    coverage: Mapped[int] = mapped_column(nullable=False)
+    frequency: Mapped[Decimal] = mapped_column(
+        Numeric(5, 2, asdecimal=True), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            dataset_id,
+            modification_id,
+            chrom,
+            start,
+            end,
+            strand,
+            name="uq_upgrade_data_records",
+        ),
+        # as data: a bad row fails while its dataset is staged, not at
+        # the switch
+        CheckConstraint("start >= 0", name="start"),
+        CheckConstraint("start < end", name="start_end"),
+        CheckConstraint("thick_start >= 0", name="tstart"),
+        CheckConstraint("thick_start < thick_end", name="tstart_end"),
+        CheckConstraint("score > 0", name="score_strict"),
+        CheckConstraint("coverage > 0", name="cov_strict"),
+        CheckConstraint("frequency >= 0", name="freq_min"),
+        CheckConstraint("frequency <= 100", name="freq_max"),
+    )

@@ -3,7 +3,7 @@ from io import StringIO
 import pytest
 from sqlalchemy import UniqueConstraint
 
-from scimodom.database.models import Annotation, AnnotationRelease
+from scimodom.database.models import Annotation, AnnotationRelease, CurrentAnnotation
 from scimodom.services.setup import SetupService
 
 # cf. #30
@@ -146,12 +146,16 @@ def test_annotation_release_archive_is_optional():
     assert AnnotationRelease.__table__.columns["release"].nullable is False
 
 
-def test_only_one_current_annotation_per_assembly_and_source():
-    # the release is deliberately not part of the key: two releases of
-    # the same source must not both be current on the same assembly
+def test_only_one_current_annotation_per_taxa_and_source():
+    # one annotation per assembly, source and release; one current
+    # annotation per taxa and source, as a key of the pointer table
     uniques = {
         c.name: [col.name for col in c.columns]
         for c in Annotation.__table__.constraints
         if isinstance(c, UniqueConstraint)
     }
-    assert uniques == {"uq_annotation_asv": ["assembly_id", "source", "version"]}
+    assert uniques == {"uq_annotation_asr": ["assembly_id", "source", "release"]}
+    assert [col.name for col in CurrentAnnotation.__table__.primary_key] == [
+        "taxa_id",
+        "source",
+    ]

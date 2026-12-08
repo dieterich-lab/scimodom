@@ -164,6 +164,28 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
 
+    # taxa_id is derived from the assembly, but the upgrade derives the
+    # assembly from the current one: an annotation of a non-current
+    # assembly would be re-attached to the current one silently
+    not_current = bind.execute(
+        sa.text(
+            """
+            SELECT a.id, s.name
+            FROM annotation a
+            JOIN assembly s ON s.id = a.assembly_id
+            WHERE s.version <> (SELECT version_num FROM assembly_version)
+            """
+        )
+    ).fetchall()
+    if not_current:
+        listed = ", ".join(
+            f"annotation {row[0]} (assembly {row[1]})" for row in not_current
+        )
+        raise RuntimeError(
+            f"Annotations of a non-current assembly: {listed}. They cannot "
+            "be represented without assembly_id; delete them first."
+        )
+
     op.add_column("annotation", sa.Column("taxa_id", sa.Integer(), nullable=True))
     bind.execute(
         sa.text(

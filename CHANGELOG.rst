@@ -26,6 +26,7 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Assemblies are no longer added on the fly by the Compare view: an unknown assembly is rejected, assemblies are added by administrators only :issue:`157`
 - Ensembl REST over https; release 116 (jun2026) is read from rest.ensembl.org, which has no archive host :issue:`157`
 - Ensembl 116 GTF files of non-vertebrates (fly, worm) are named after the Ensembl Genomes release (63) :issue:`157`
+- Database: pointer tables for the current assembly and annotation, annotation unique on (assembly, source, release), staging tables for upgrades :issue:`157`
 
 **Added**
 
