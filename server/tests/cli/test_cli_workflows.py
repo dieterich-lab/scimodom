@@ -6,6 +6,7 @@ from scimodom.utils.specs.enums import AnnotationSource
 from flask import Flask
 from sqlalchemy.exc import NoResultFound
 
+from scimodom.cli.annotation import annotation_cli
 from scimodom.cli.assembly import assembly_cli
 from scimodom.cli.dataset import dataset_cli
 from scimodom.cli.project import project_cli
@@ -31,6 +32,12 @@ from scimodom.services.administration.ingestion import (
     ProjectTemplateError,
     ProjectIngestionService,
 )
+from scimodom.services.administration.annotation.provision import (
+    AnnotationProvisioningError,
+    AnnotationProvisioningPlan,
+    AnnotationProvisioningResult,
+    AnnotationProvisioningService,
+)
 from scimodom.services.assembly import AssemblyNotFoundError
 from scimodom.services.external import ExternalService
 
@@ -38,6 +45,7 @@ from scimodom.services.external import ExternalService
 @pytest.fixture
 def test_runner():
     app = Flask(__name__)
+    app.register_blueprint(annotation_cli)
     app.register_blueprint(assembly_cli)
     app.register_blueprint(dataset_cli)
     app.register_blueprint(project_cli)
@@ -180,7 +188,7 @@ def test_assembly_add(test_runner, provisioning_service):
     assert result.exit_code == 0
     assert "done with GRCh37" in result.output
     provisioning_service.plan.assert_called_once_with(
-        9606, release="110", archive="jul2023"
+        9606, release="110", archive="jul2023", alt_name=None
     )
 
 
@@ -232,8 +240,38 @@ def test_assembly_add_current_fails(test_runner, provisioning_service):
     assert "Failed to set up current assembly 'GRCh38'" in result.output
 
 
-def test_assembly_add_no_current_assembly(test_runner, provisioning_service):
-    provisioning_service.plan.side_effect = AssemblyNotFoundError("No assembly")
+def test_assembly_add_new_assembly(test_runner, provisioning_service):
+    provisioning_service.plan.return_value = AssemblyProvisioningPlan(
+        None, 9606, "GRCh38", "110", "jul2023", "hg38"
+    )
+    provisioning_service.execute.return_value = AssemblyProvisioningResult(
+        9606, "GRCh38"
+    )
+    result = test_runner.invoke(
+        args=[
+            "assembly",
+            "add",
+            "--yes",
+            "--release",
+            "110",
+            "--archive",
+            "jul2023",
+            "--alt-name",
+            "hg38",
+            "9606",
+        ]
+    )
+    assert result.exit_code == 0
+    assert "'GRCh38' will be recorded as current" in result.output
+    provisioning_service.plan.assert_called_once_with(
+        9606, release="110", archive="jul2023", alt_name="hg38"
+    )
+
+
+def test_assembly_add_no_such_taxon(test_runner, provisioning_service):
+    provisioning_service.plan.side_effect = AssemblyProvisioningError(
+        "No such taxon '9606'."
+    )
     result = test_runner.invoke(
         args=[
             "assembly",
@@ -247,8 +285,91 @@ def test_assembly_add_no_current_assembly(test_runner, provisioning_service):
         ]
     )
     assert result.exit_code == 1
-    assert "No current assembly for taxon '9606'" in result.output
+    assert "No such taxon '9606'" in result.output
     provisioning_service.execute.assert_not_called()
+
+
+# annotation add
+
+ANNOTATION_PLAN = AnnotationProvisioningPlan(
+    2, 9606, AnnotationSource.ENSEMBL, "GRCh38", "110", "jul2023"
+)
+ANNOTATION_ARGS = [
+    "annotation",
+    "add",
+    "--yes",
+    "--source",
+    "ensembl",
+    "--release",
+    "110",
+    "--archive",
+    "jul2023",
+    "9606",
+]
+
+
+@pytest.fixture
+def annotation_provisioning_service(mocker):
+    service = mocker.create_autospec(AnnotationProvisioningService, instance=True)
+    service.plan.return_value = ANNOTATION_PLAN
+    service.execute.return_value = AnnotationProvisioningResult(
+        9606, AnnotationSource.ENSEMBL, 2, "110"
+    )
+    mocker.patch(
+        "scimodom.cli.annotation.get_annotation_provisioning_service",
+        return_value=service,
+    )
+    return service
+
+
+def test_annotation_add(test_runner, annotation_provisioning_service):
+    result = test_runner.invoke(args=ANNOTATION_ARGS)
+    assert result.exit_code == 0
+    assert "release 110 (jul2023) for 'GRCh38'" in result.output
+    assert "will be recorded as current" not in result.output
+    annotation_provisioning_service.plan.assert_called_once_with(
+        AnnotationSource.ENSEMBL, 9606, "110", "jul2023"
+    )
+    annotation_provisioning_service.execute.assert_called_once_with(ANNOTATION_PLAN)
+
+
+def test_annotation_add_new(test_runner, annotation_provisioning_service):
+    annotation_provisioning_service.plan.return_value = AnnotationProvisioningPlan(
+        None, 9606, AnnotationSource.ENSEMBL, "GRCh38", "110", "jul2023"
+    )
+    result = test_runner.invoke(args=ANNOTATION_ARGS)
+    assert result.exit_code == 0
+    assert "release 110 will be recorded as current" in result.output
+
+
+@pytest.mark.parametrize("missing", ["--release", "--archive"])
+def test_annotation_add_requires_release_and_archive(
+    test_runner, annotation_provisioning_service, missing
+):
+    idx = ANNOTATION_ARGS.index(missing)
+    args = ANNOTATION_ARGS[:idx] + ANNOTATION_ARGS[idx + 2 :]
+    result = test_runner.invoke(args=args)
+    assert result.exit_code == 2
+    annotation_provisioning_service.plan.assert_not_called()
+
+
+def test_annotation_add_plan_fails(test_runner, annotation_provisioning_service):
+    annotation_provisioning_service.plan.side_effect = AnnotationProvisioningError(
+        "Taxon '9606' has no current assembly: add it first."
+    )
+    result = test_runner.invoke(args=ANNOTATION_ARGS)
+    assert result.exit_code == 1
+    assert "has no current assembly: add it first" in result.output
+    annotation_provisioning_service.execute.assert_not_called()
+
+
+def test_annotation_add_execute_fails(test_runner, annotation_provisioning_service):
+    annotation_provisioning_service.execute.side_effect = AnnotationProvisioningError(
+        "Failed to provision."
+    )
+    result = test_runner.invoke(args=ANNOTATION_ARGS)
+    assert result.exit_code == 1
+    assert "Failed to provision." in result.output
 
 
 # dataset batch

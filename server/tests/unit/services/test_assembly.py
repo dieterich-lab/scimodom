@@ -278,7 +278,7 @@ def test_current_is_read_on_each_call(Session, file_service, setup):  # noqa
     session.get(CurrentAssembly, 9606).assembly_id = 3
     session.commit()
     assert service.get_current(9606).name == "GRCh37"
-    assert service.is_current_assembly(service.get_by_id(3))
+    assert service.is_current(service.get_by_id(3))
 
 
 def test_get_by_id(Session, file_service, setup):  # noqa
@@ -308,18 +308,15 @@ def test_get_by_taxa_and_name_fail(Session):
 
 
 @pytest.mark.parametrize("assembly_id,is_current", [(1, True), (3, False)])
-def test_is_current_assembly(
-    assembly_id, is_current, Session, file_service, setup
-):  # noqa
+def test_is_current(assembly_id, is_current, Session, file_service, setup):  # noqa
     service = _get_assembly_service(Session, file_service)
     assembly = service.get_by_id(assembly_id)
-    assert service.is_current_assembly(assembly) == is_current
+    assert service.is_current(assembly) == is_current
 
 
-def test_get_name_for_version(Session, file_service, setup):  # noqa
+def test_get_current(Session, file_service, setup):  # noqa
     service = _get_assembly_service(Session, file_service)
-    assembly_name = service.get_name_for_version(9606)
-    assert assembly_name == "GRCh38"
+    assert service.get_current(9606).name == "GRCh38"
 
 
 def test_get_chroms(Session, file_service, setup):  # noqa
@@ -403,7 +400,7 @@ def test_create_lifted_file_fail_version(Session, file_service, setup):  # noqa
     assert exc.type == AssemblyVersionError
 
 
-def test_add_assembly(Session, file_service, setup, mocker):
+def test_add_version(Session, file_service, setup, mocker):
     file_service.opened_files_by_name["/data/assembly/9606/manifest.json"] = StringIO(
         MANIFEST
     )
@@ -412,7 +409,7 @@ def test_add_assembly(Session, file_service, setup, mocker):
         file_service,
         url_to_data={"mock://chain/NCBI36_to_GRCh38": b"foo"},
     )
-    service.add_assembly(9606, "NCBI36")
+    service.add_version(9606, "NCBI36")
     with Session() as session:
         assert session.scalar(select(func.count()).select_from(Assembly)) == 4
         assert session.query(
@@ -423,16 +420,16 @@ def test_add_assembly(Session, file_service, setup, mocker):
 
 
 def test_add_current_assembly_does_nothing(Session, file_service, setup, caplog):
-    # add_assembly installs assemblies other than the current one: the
+    # add_version installs assemblies other than the current one: the
     # current one is set up by create_current, which states the Ensembl
     # snapshot it installs
     service = _get_assembly_service(Session, file_service, gene_build=GENE_BUILD)
-    service.add_assembly(9606, "GRCh38")
+    service.add_version(9606, "GRCh38")
     assert file_service.created_files_by_name == {}
     assert "Wrong method for current assembly 'GRCh38'" in caplog.text
 
 
-def test_add_assembly_exist_in_database(Session, file_service, setup, mocker):
+def test_add_version_exist_in_database(Session, file_service, setup, mocker):
     file_service.opened_files_by_name["/data/assembly/9606/manifest.json"] = StringIO(
         MANIFEST
     )
@@ -441,64 +438,64 @@ def test_add_assembly_exist_in_database(Session, file_service, setup, mocker):
         file_service,
         url_to_data={"mock://chain/GRCh37_to_GRCh38": b"foo"},
     )
-    service.add_assembly(9606, "GRCh37")
+    service.add_version(9606, "GRCh37")
     with Session() as session:
         assert session.scalar(select(func.count()).select_from(Assembly)) == 3
     file = file_service.created_files_by_name["/data/assembly/9606/GRCh37/chain.gz"]
     assert file.final_content == b"foo"
 
 
-def test_add_assembly_exist_in_database_and_file_system(Session, file_service, setup):
+def test_add_version_exist_in_database_and_file_system(Session, file_service, setup):
     file_service.existing_assemblies = [(9606, "GRCh37")]
     service = _get_assembly_service(Session, file_service)
-    service.add_assembly(9606, "GRCh37")
+    service.add_version(9606, "GRCh37")
     with Session() as session:
         assert session.query(Assembly).count() == 3
 
 
-def test_add_assembly_exist_in_file_system(Session, file_service):
+def test_add_version_exist_in_file_system(Session, file_service):
     file_service.existing_assemblies = [(9606, "GRCh37")]
     service = _get_assembly_service(Session, file_service)
     with pytest.raises(NoResultFound) as exc:
-        service.add_assembly(9606, "GRCh37")
+        service.add_version(9606, "GRCh37")
     assert exc.exconly() == (
         "sqlalchemy.exc.NoResultFound: No row was found when one was required\n"
         "Orphaned files detected: 'GRCh37' has files on the system but no database record"
     )
 
 
-def test_add_assembly_no_current(Session, file_service):
+def test_add_version_no_current(Session, file_service):
     service = _get_assembly_service(Session, file_service)
     with pytest.raises(NoResultFound) as exc:
-        service.add_assembly(9606, "GRCh37")
+        service.add_version(9606, "GRCh37")
     assert exc.exconly() == (
         "sqlalchemy.exc.NoResultFound: No row was found when one was required\n"
         "No database record for current assembly: Cannot add 'GRCh37'"
     )
 
 
-def test_add_assembly_invalid_name(Session, file_service, setup, mocker):
+def test_add_version_invalid_name(Session, file_service, setup, mocker):
     file_service.opened_files_by_name["/data/assembly/9606/manifest.json"] = StringIO(
         MANIFEST
     )
     service = _get_assembly_service(Session, file_service)
     with pytest.raises(AssemblyNotFoundError) as exc:
-        service.add_assembly(9606, "NCBI33")
+        service.add_version(9606, "NCBI33")
     assert str(exc.value) == (
-        "'NCBI33' for organism '9606' not found. "
+        "'NCBI33' for taxon '9606' not found. "
         "Valid assemblies are: 'GRCh38 GRCh37 NCBI36 NCBI35 NCBI34'"
     )
     with Session() as session:
         assert session.query(Assembly).count() == 3
 
 
-def test_add_assembly_wrong_url(Session, file_service, setup, mocker):  # noqa
+def test_add_version_wrong_url(Session, file_service, setup, mocker):  # noqa
     file_service.opened_files_by_name["/data/assembly/9606/manifest.json"] = StringIO(
         MANIFEST
     )
     service = _get_assembly_service(Session, file_service)
     with pytest.raises(AssemblyAbortedError) as exc:  # traceback MockHTTPError
-        service.add_assembly(9606, "NCBI36")
+        service.add_version(9606, "NCBI36")
     assert (str(exc.value)) == "Aborted: Could not add 'NCBI36'"
     # only the chain file created here is removed, no directory
     assert file_service.deleted_chain_files == [(9606, "NCBI36")]
@@ -591,9 +588,30 @@ def test_create_current_wrong_version(Session, file_service, setup):  # noqa
 
 def test_create_current_exist_in_file_system(Session, file_service, setup):  # noqa
     file_service.existing_assemblies = [(9606, "GRCh38")]
+    file_service.opened_files_by_name["/data/assembly/9606/manifest.json"] = StringIO(
+        MANIFEST
+    )
     service = _get_assembly_service(Session, file_service)
     assembly = service.get_by_id(1)
     service.create_current(assembly, "110", "jul2023")
+    assert file_service.created_files_by_name == {}
+
+
+def test_create_current_exist_from_other_release(Session, file_service, setup):  # noqa
+    # files of another snapshot are not adopted, nor deleted
+    file_service.existing_assemblies = [(9606, "GRCh38")]
+    file_service.opened_files_by_name["/data/assembly/9606/manifest.json"] = StringIO(
+        MANIFEST
+    )
+    service = _get_assembly_service(Session, file_service)
+    assembly = service.get_by_id(1)
+    with pytest.raises(AssemblyVersionError) as exc:
+        service.create_current(assembly, "116", "jun2026")
+    assert str(exc.value) == (
+        "'GRCh38' is installed from Ensembl release 110 (jul2023), "
+        "not 116 (jun2026)."
+    )
+    assert file_service.deleted_assemblies == []
 
 
 def test_create_current_build_error(Session, file_service, setup, mocker):
@@ -747,7 +765,7 @@ def test_read_manifest_missing_points_at_migration(Session, file_service, setup)
     service = _get_assembly_service(Session, file_service)
     with pytest.raises(AssemblyManifestNotFoundError) as exc:
         service._read_manifest(9606)
-    assert "No manifest for organism '9606'" in str(exc.value)
+    assert "No manifest for taxon '9606'" in str(exc.value)
 
 
 def test_migrate_manifest(Session, file_service, setup):
@@ -783,7 +801,7 @@ def test_migrate_manifest_no_legacy_files(Session, file_service, setup):
         service.migrate_manifest(9606, "110", "jul2023")
 
 
-def test_add_assembly_chain_release_from_manifest(Session, file_service, setup):
+def test_add_version_chain_release_from_manifest(Session, file_service, setup):
     # a chain file maps onto the current assembly, so it comes from the
     # release the current assembly was installed from, not from a
     # global constant
@@ -807,7 +825,7 @@ def test_add_assembly_chain_release_from_manifest(Session, file_service, setup):
         file_service,
         url_to_data={"mock://chain/GRCh37_to_GRCh38": b"chain"},
     )
-    service.add_assembly(9606, "GRCh37")
+    service.add_version(9606, "GRCh37")
     assert (
         file_service.created_files_by_name[
             "/data/assembly/9606/GRCh37/chain.gz"
@@ -840,7 +858,7 @@ def test_get_assemblies(Session, file_service, setup):  # noqa
             "taxa_name": "Homo sapiens",
             "current": False,
             # kept to lift over from, and installed from the
-            # snapshot the manifest records: add_assembly reads the
+            # snapshot the manifest records: add_version reads the
             # release from there, so it cannot be another one
             "source": {"provider": "ensembl", "release": "110", "archive": "jul2023"},
         },
@@ -964,3 +982,78 @@ def test_get_assemblies_without_current_assembly(Session, file_service, setup):
         ("GRCh38", True),
         ("GRCm38", False),
     ]
+
+
+# set-up of a new taxon
+
+
+def test_validate_release(Session, file_service, setup):  # noqa
+    service = _get_assembly_service(Session, file_service, release={"releases": [110]})
+    assert service.validate_release("110", "jul2023") == {"releases": [110]}
+
+
+def test_validate_release_not_served(Session, file_service, setup):  # noqa
+    service = _get_assembly_service(Session, file_service, release={"releases": [116]})
+    with pytest.raises(AssemblyVersionError) as exc:
+        service.validate_release("110", "jul2023")
+    assert str(exc.value) == (
+        "Ensembl archive 'jul2023' serves release(s) [116], but release "
+        "'110' was requested."
+    )
+
+
+def test_get_default_coord_system_version(Session, file_service, setup):  # noqa
+    # the provider's, not the installed one
+    service = _get_assembly_service(Session, file_service, gene_build=GENE_BUILD)
+    assert service.get_default_coord_system_version(9606, "jul2023") == "GRCh38"
+
+
+def test_get_default_coord_system_version_no_such_taxon(
+    Session, file_service, setup
+):  # noqa
+    service = _get_assembly_service(Session, file_service, gene_build=GENE_BUILD)
+    with pytest.raises(NoResultFound):
+        service.get_default_coord_system_version(1, "jul2023")
+
+
+def test_add_current_records(Session, file_service, setup):  # noqa
+    service = _get_assembly_service(Session, file_service)
+    session = service._session
+    session.delete(session.get(CurrentAssembly, 10090))
+    session.commit()
+    assembly, created = service.add_current_records(10090, "GRCm39", alt_name="mm39")
+    assert assembly.name == "GRCm39"
+    assert assembly.alt_name == "mm39"
+    assert service.get_current(10090).id == assembly.id
+    assert created == [assembly, session.get(CurrentAssembly, 10090)]
+
+
+def test_add_current_records_existing_assembly(Session, file_service, setup):  # noqa
+    # e.g. an assembly kept to lift over from: only the pointer is new
+    service = _get_assembly_service(Session, file_service)
+    session = service._session
+    session.delete(session.get(CurrentAssembly, 9606))
+    session.commit()
+    assembly, created = service.add_current_records(9606, "GRCh37")
+    assert assembly.id == 3
+    assert created == [session.get(CurrentAssembly, 9606)]
+
+
+def test_add_current_records_already_current(Session, file_service, setup):  # noqa
+    service = _get_assembly_service(Session, file_service)
+    with pytest.raises(AssemblyVersionError) as exc:
+        service.add_current_records(9606, "GRCh39")
+    assert str(exc.value) == "Taxon '9606' already has a current assembly."
+
+
+def test_discard_current_records(Session, file_service, setup):  # noqa
+    service = _get_assembly_service(Session, file_service)
+    session = service._session
+    session.delete(session.get(CurrentAssembly, 10090))
+    session.commit()
+    _, created = service.add_current_records(10090, "GRCm39")
+    service.discard_current_records(created)
+    with Session() as session:
+        assert session.get(CurrentAssembly, 10090) is None
+        assert session.query(Assembly).filter_by(name="GRCm39").count() == 0
+        assert session.query(Assembly).count() == 3

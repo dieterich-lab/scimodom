@@ -7,7 +7,7 @@ from typing import ClassVar, Callable, NamedTuple
 from sqlalchemy import select
 
 from scimodom.database.buffer import InsertBuffer
-from scimodom.database.models import Annotation, Assembly, GenomicAnnotation
+from scimodom.database.models import Assembly, GenomicAnnotation
 from scimodom.services.annotation.generic import GenericAnnotationService
 from scimodom.utils.specs.enums import AnnotationSource
 from posixpath import join as urljoin
@@ -43,22 +43,7 @@ class GtRNAdbAnnotationService(GenericAnnotationService):
         "AnnotationPath", [("annotation_file", Path), ("url", str)]
     )
 
-    def get_current(self, taxa_id: int) -> Annotation:
-        """Retrieve the current annotation of an organism.
-
-        :param taxa_id: Taxonomy ID
-        :type taxa_id: int
-        :returns: Annotation instance
-        :rtype: Annotation
-
-        :raises: AnnotationNotFoundError
-        """
-        return self.get_current_by_taxa_and_source(
-            taxa_id,
-            self.ANNOTATION_SOURCE,
-        )
-
-    def create_current_annotation(self, taxa_id: int, **kwargs) -> None:
+    def create_current(self, taxa_id: int, **kwargs) -> None:
         """This method automates the creation of GtRNAdb
         annotations for a given organism. The annotation
         must exists in the database.
@@ -185,6 +170,9 @@ class GtRNAdbAnnotationService(GenericAnnotationService):
         with InsertBuffer[GenomicAnnotation](self._session) as buffer:
             for record in records:
                 buffer.queue(GenomicAnnotation(**record.model_dump()))
+
+    def validate_release(self, assembly: Assembly, release: str, archive: str) -> None:
+        raise NotImplementedError("Not implemented for GtRNAdb.")
 
     def _annotate_data_in_database(self, taxa_id: int, dataset_id: str):
         pass

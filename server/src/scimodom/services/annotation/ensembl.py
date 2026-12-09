@@ -12,10 +12,14 @@ from sqlalchemy import select
 from scimodom.database.buffer import InsertBuffer
 from scimodom.database.models import (
     Annotation,
+    Assembly,
     DataAnnotation,
     GenomicAnnotation,
 )
-from scimodom.services.annotation.generic import GenericAnnotationService
+from scimodom.services.annotation.generic import (
+    AnnotationVersionError,
+    GenericAnnotationService,
+)
 from scimodom.services.ensembl import EnsemblAssemblyClient
 from scimodom.services.web import is_not_found
 from scimodom.utils.specs.enums import AnnotationSource, AssemblyFileType, Ensembl
@@ -62,17 +66,30 @@ class EnsemblAnnotationService(GenericAnnotationService):
         super().__init__(**kwargs)
         self._ensembl_client = ensembl_client
 
-    def get_current(self, taxa_id: int) -> Annotation:
-        """Retrieve the current annotation.
+    def validate_release(self, assembly: Assembly, release: str, archive: str) -> None:
+        """Check that an Ensembl archive serves a release on an assembly.
 
-        :param taxa_id: NCBI taxon
-        :raise: AnnotationNotFoundError
-        :return: Annotation instance
+        :param assembly: Assembly the release must be built on
+        :param release: Ensembl release
+        :param archive: Ensembl archive
+        :raise AnnotationVersionError: If the release does not match
+        :raise requests.RequestException: If Ensembl cannot be reached
         """
-        return self.get_current_by_taxa_and_source(
-            taxa_id,
-            self.ANNOTATION_SOURCE,
+        reported = self._ensembl_client.get_data_release(archive).get("releases", [])
+        if release not in [str(r) for r in reported]:
+            raise AnnotationVersionError(
+                f"Ensembl archive '{archive}' serves release(s) "
+                f"{reported or 'none'}, but release '{release}' was requested."
+            )
+        gene_build = self._ensembl_client.get_gene_build(
+            assembly.inst_taxa.name, archive
         )
+        coord_sysver = self._ensembl_client.get_default_coord_system_version(gene_build)
+        if coord_sysver != assembly.name:
+            raise AnnotationVersionError(
+                f"Ensembl release '{release}' is built on '{coord_sysver}', "
+                f"not on the current assembly '{assembly.name}'."
+            )
 
     def get_intergenic_id(self, annotation: Annotation) -> str:
         """Retrieve the identifier of the intergenic sentinel of an
@@ -124,7 +141,7 @@ class EnsemblAnnotationService(GenericAnnotationService):
             )
         return annotations
 
-    def create_current_annotation(self, taxa_id: int, **kwargs) -> None:
+    def create_current(self, taxa_id: int, **kwargs) -> None:
         """Create the current Ensembl annotation of a taxon.
 
         :param taxa_id: NCBI taxon
@@ -147,7 +164,7 @@ class EnsemblAnnotationService(GenericAnnotationService):
 
         logger.info(
             f"Setting up Ensembl {annotation.release} for '{assembly.name}' "
-            f"(organism {assembly.taxa_id})..."
+            f"(taxon {assembly.taxa_id})..."
         )
 
         try:

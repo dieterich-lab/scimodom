@@ -9,7 +9,10 @@ from scimodom.cli.helpers import (
     confirm,
     register_cli_errors,
 )
-from scimodom.services.annotation import get_annotation_service
+from scimodom.services.administration.annotation.provision import (
+    AnnotationProvisioningError,
+    get_annotation_provisioning_service,
+)
 from scimodom.utils.specs.enums import AnnotationSource
 
 annotation_cli = Blueprint("annotation", __name__)
@@ -39,46 +42,59 @@ EPILOG = f"Consult {DOCS_URL}#assembly-and-annotation"
     type=click.Choice(["ensembl", "gtrnadb"], case_sensitive=False),
     help="Annotation source",
 )
+@click.option(
+    "--release",
+    type=click.STRING,
+    required=True,
+    help="Release of the source",
+)
+@click.option(
+    "--archive",
+    type=click.STRING,
+    required=True,
+    help="Archive of the source serving the release",
+)
 def add_annotation(
     yes: bool,
     traceback: bool,
     taxa_id: int,
     source: str,
-    **kwargs,
+    release: str,
+    archive: str,
 ):
-    """Add annotation.
+    """Provision annotations.
 
-    Set up the annotation that is current in the database, on the
-    assembly it references, for TAXA_ID.
+    Set up the current annotation of SOURCE for TAXA_ID, on the
+    current assembly. The snapshot is determined by RELEASE and
+    ARCHIVE; for a current annotation, they must be those it was
+    set up from. If TAXA_ID has no current annotation of SOURCE yet,
+    the release is validated against the archive and the current
+    assembly, and it is recorded first.
     """
-    annotation_service = get_annotation_service()
+    provisioning_service = get_annotation_provisioning_service()
 
-    if source == "gtrnadb":
-        raise CliResponseException("Not implemented for source 'gtrnadb'.")
-
-    annotation_source = AnnotationSource(source)
     try:
-        annotation = annotation_service.get_current(annotation_source, taxa_id)
-    except Exception as exc:
-        raise CliResponseException(
-            f"No current {source} annotation for taxon '{taxa_id}'. {exc}"
-        ) from exc
+        plan = provisioning_service.plan(
+            AnnotationSource(source), taxa_id, release, archive
+        )
+    except AnnotationProvisioningError as exc:
+        raise CliResponseException(str(exc)) from exc
 
-    assembly = annotation.inst_assembly
+    if plan.is_new:
+        click.secho(
+            f"Taxon '{plan.taxa_id}' has no current {source} annotation: "
+            f"release {plan.release} will be recorded as current.",
+            fg="yellow",
+        )
     click.secho(
-        f"Preparing {source} annotation release {annotation.release} for "
-        f"'{assembly.name}' (taxon {taxa_id})...",
+        f"Provisioning {source} annotation release {plan.release} "
+        f"({plan.archive}) for '{plan.assembly_name}' (taxon {plan.taxa_id})...",
         fg="yellow",
     )
     confirm("Continue?", skip=yes)
 
     try:
-        annotation_service.create_current_annotation(
-            annotation_source,
-            taxa_id,
-        )
-        click.secho("   ... done.", fg="green")
-    except FileExistsError as exc:
+        provisioning_service.execute(plan)
+    except AnnotationProvisioningError as exc:
         raise CliResponseException(str(exc)) from exc
-    except Exception as exc:
-        raise CliResponseException(f"Failed to add annotation. {exc}") from exc
+    click.secho("   ... done.", fg="green")

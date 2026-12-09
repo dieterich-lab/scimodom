@@ -84,14 +84,14 @@ class MockAssemblyService:
         except KeyError:
             raise NoResultFound
 
-    def is_current_assembly(self, assembly: Assembly) -> bool:  # noqa
+    def is_current(self, assembly: Assembly) -> bool:  # noqa
         return self._is_current
 
     def get_chroms(self, taxa_id: int) -> list[dict[str, str | int]]:  # noqa
         return [{"chrom": "1", "size": 1000}]
 
-    def get_name_for_version(self, taxa_id: int) -> str:  # noqa
-        return "GRCh38"
+    def get_current(self, taxa_id: int) -> Assembly:  # noqa
+        return Assembly(name="GRCh38", taxa_id=taxa_id)
 
     def create_lifted_file(
         self,

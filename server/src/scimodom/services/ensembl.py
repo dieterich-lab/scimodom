@@ -86,7 +86,7 @@ class EnsemblAssemblyClient:
         return Ensembl.REST.value(archive=archive)
 
     @staticmethod
-    def get_coord_system_version(gene_build: dict[str, Any]) -> str:
+    def get_default_coord_system_version(gene_build: dict[str, Any]) -> str:
         """Get default coordinate system version.
 
         :param gene_build: Gene build, cf. get_gene_build

@@ -370,7 +370,7 @@ class ValidatorService:
             raise DatasetHeaderError(
                 f"Expected {assembly.name} for 'assembly'; got {assembly_name} from file header."
             )
-        is_liftover = not self._assembly_service.is_current_assembly(assembly)
+        is_liftover = not self._assembly_service.is_current(assembly)
         chromosomes = {
             chrom["chrom"]: chrom["size"]
             for chrom in self._assembly_service.get_chroms(assembly.taxa_id)
@@ -626,9 +626,9 @@ class ValidatorService:
                     yield record
 
         assembly = self._assembly_service.get_by_id(context.assembly_id)
-        current_assembly_name = self._assembly_service.get_name_for_version(
+        current_assembly_name = self._assembly_service.get_current(
             assembly.taxa_id
-        )
+        ).name
         logger.info(
             f"Lifting over from {assembly.name} to {current_assembly_name}. "
             "Overwriting thick coordinates with new start and end values."

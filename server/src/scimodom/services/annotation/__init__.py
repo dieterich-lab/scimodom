@@ -7,9 +7,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from scimodom.database.database import get_session
+from scimodom.database.database import Base, get_session
 from scimodom.database.models import (
     Annotation,
+    AnnotationRelease,
+    Assembly,
     Modification,
     RNAType,
 )
@@ -19,6 +21,7 @@ from scimodom.services.annotation.ensembl import (
 )
 from scimodom.services.annotation.generic import (
     AnnotationNotFoundError,
+    AnnotationVersionError,
     GenericAnnotationService,
 )
 from scimodom.services.annotation.gtrnadb import GtRNAdbAnnotationService
@@ -34,7 +37,7 @@ from scimodom.utils.specs.enums import AnnotationSource
 logger = logging.getLogger(__name__)
 
 
-__all__ = ["AnnotationNotFoundError", "IntergenicIdError"]
+__all__ = ["AnnotationNotFoundError", "AnnotationVersionError", "IntergenicIdError"]
 
 # TODO MS14
 # defined independently from scalars(select(RNAType)).all()
@@ -221,7 +224,75 @@ class AnnotationService:
             taxa_id
         )
 
-    def create_current_annotation(
+    def add_current_records(
+        self,
+        annotation_source: AnnotationSource,
+        taxa_id: int,
+        release: str,
+        archive: str,
+    ) -> tuple[Annotation, list[Base]]:
+        """Record the current annotation of a taxon that has none.
+
+        Cf. GenericAnnotationService.add_current_records.
+
+        :param annotation_source: Annotation source
+        :param taxa_id: NCBI taxon
+        :param release: Release of the source
+        :param archive: Where the source serves the release
+        :raise AnnotationVersionError: If it cannot be recorded
+        :return: The annotation, and the records created
+        """
+        return self._services_by_annotation_source[
+            annotation_source
+        ].add_current_records(taxa_id, release, archive)
+
+    def get_release(
+        self, annotation_source: AnnotationSource, release: str
+    ) -> AnnotationRelease | None:
+        """Get a release of a source, if recorded.
+
+        :param annotation_source: Annotation source
+        :param release: Release of the source
+        :return: Release record, or None
+        """
+        return self._services_by_annotation_source[annotation_source].get_release(
+            release
+        )
+
+    def validate_release(
+        self,
+        annotation_source: AnnotationSource,
+        assembly: Assembly,
+        release: str,
+        archive: str,
+    ) -> None:
+        """Check with the source that it serves a release on an assembly.
+
+        Cf. GenericAnnotationService.validate_release.
+
+        :param annotation_source: Annotation source
+        :param assembly: Assembly the release must be built on
+        :param release: Release of the source
+        :param archive: Where the source serves the release
+        :raise AnnotationVersionError: If the release does not match
+        """
+        self._services_by_annotation_source[annotation_source].validate_release(
+            assembly, release, archive
+        )
+
+    def discard_current_records(
+        self, annotation_source: AnnotationSource, records: list[Base]
+    ) -> None:
+        """Delete records, e.g. after a failed set-up. Never raises.
+
+        :param annotation_source: Annotation source
+        :param records: Records, as returned by add_current_records
+        """
+        self._services_by_annotation_source[annotation_source].discard_current_records(
+            records
+        )
+
+    def create_current(
         self, annotation_source: AnnotationSource, taxa_id: int, **kwargs
     ) -> Annotation:
         """Create the current annotation of a taxon.
@@ -234,9 +305,9 @@ class AnnotationService:
         :param taxa_id: NCBI taxon
         :return: Annotation (by source) for the given taxa_id
         """
-        return self._services_by_annotation_source[
-            annotation_source
-        ].create_current_annotation(taxa_id, **kwargs)
+        return self._services_by_annotation_source[annotation_source].create_current(
+            taxa_id, **kwargs
+        )
 
     def annotate_data(
         self,

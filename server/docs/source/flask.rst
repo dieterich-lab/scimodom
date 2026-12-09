@@ -24,24 +24,19 @@ The command ``flask setup upsert [FILE_NAME]...`` performs an ``INSERT... ON DUP
         "modomics.csv": Modomics,
         "taxonomy.csv": Taxonomy,
         "ncbi_taxa.csv": Taxa,
-        "assembly.csv": Assembly,
-        "annotation_release.csv": AnnotationRelease,
-        "annotation.csv": Annotation,
         "method.csv": DetectionMethod,
     }
 
 .. caution::
 
-   The order is load-bearing: a table must come after the tables it references. *annotation.csv* references both
-   *assembly.csv* and *annotation_release.csv*. Also note that for rows that are later intentionally modified, it's not a no-op,
-   it's a revert, *e.g.* ``run_flask`` call ``flask setup upsert --yes`` on every container start, so any divergence between a
-   seeded row and the database gets undone on the next restart.
+   The order is load-bearing: a table must come after the tables it references. Also note that for rows that are later
+   intentionally modified, it's not a no-op, it's a revert, *e.g.* ``run_flask`` call ``flask setup upsert --yes`` on every
+   container start, so any divergence between a seeded row and the database gets undone on the next restart. This is why
+   assemblies and annotations are not seeded, see *Assembly and annotation* below.
 
 These files provide seed data to populate the database, establishing a standard terminology for the application. They must exist and be located under ``IMPORT_PATH`` (development) or ``HOST_IMPORT_DIR`` (production). By default, this path is located under *server/import*, and can be specified in the environment file. The import format is *CSV*, and the header must match the column names (including *id*) from each of the corresponding database table.
 
-For example:
-
-* *ncbi_taxa.csv* with column names taken from the corresponding declarative model *Taxa*
+For example, *ncbi_taxa.csv* with column names taken from the corresponding declarative model *Taxa*
 
 .. code-block:: bash
 
@@ -49,39 +44,8 @@ For example:
     9606,Homo sapiens,H. sapiens,8128e900
     10090,Mus musculus,M. musculus,8128e900
 
-* *assembly.csv* with column names taken from the corresponding declarative model *Assembly*
-
-.. code-block:: bash
-
-    id,name,alt_name,taxa_id
-    1,GRCh38,hg38,9606
-    2,GRCm39,mm39,10090
-
-* *annotation_release.csv* with column names taken from the corresponding declarative model *AnnotationRelease*
-
-.. code-block:: bash
-
-    source,release,archive
-    ensembl,110,jul2023
-
-The *archive* may be left empty for a provider that serves no per-release archive, so that there is no release-specific
-page to link to. It is not part of the key, so this does not affect the constraint that an annotation can only exist for
-a release declared here.
-
-* *annotation.csv* with column names taken from the corresponding declarative model *Annotation*
-
-.. code-block:: bash
-
-    id,release,assembly_id,source
-    1,110,1,ensembl
-    2,110,2,ensembl
-
-The current assembly and annotation of an organism are recorded in ``current_assembly`` and ``current_annotation``, not in these files.
-
-An annotation references the assembly it is in the coordinate system of, not a taxa: the taxa is reached through the
-assembly. The *assembly_id* of a current annotation must be the current assembly of its organism. The *(source, release)*
-of an annotation must have a row in *annotation_release.csv*, which records where that provider serves that release;
-Ensembl publishes the mapping of a release onto its archive as an HTML list only, so it cannot be derived.
+Other files in that directory are ignored, *e.g.* *assembly.csv*, *annotation_release.csv*, and *annotation.csv*, which seeded
+assemblies and annotations formerly; they can be removed.
 
 The models are defined in `scimodom.database.models <https://github.com/dieterich-lab/scimodom/blob/master/server/src/scimodom/database/models.py>`_.
 
@@ -93,29 +57,43 @@ The models are defined in `scimodom.database.models <https://github.com/dieteric
 Assembly and annotation
 ^^^^^^^^^^^^^^^^^^^^^^^
 
-The steps above only allow to define assemblies and annotations in the database, but do not create the required data files. To create assembly
-and annotation files, use
+Assemblies and annotations are recorded in the database, and their data files are created, with
+
+.. code-block:: bash
+
+    flask assembly add [OPTIONS] --release RELEASE --archive ARCHIVE TAXA_ID
 
 
 .. code-block:: bash
 
-    flask assembly add [OPTIONS] TAXA_ID
+    flask annotation add [OPTIONS] --source [ensembl|gtrnadb] --release RELEASE --archive ARCHIVE TAXA_ID
 
-
-.. code-block:: bash
-
-    flask annotation add [OPTIONS] --source [ensembl|gtrnadb] TAXA_ID
-
-
-For example, to create the human assembly and annotation data files
-
+For example, to set up a new organism, human, on an empty database
 
 .. code-block:: bash
 
-    flask assembly add --release 110 --archive jul2023 9606
-    flask annotation --source ensembl 9606
+    flask assembly add --release 110 --archive jul2023 --alt-name hg38 9606
+    flask annotation add --source ensembl --release 110 --archive jul2023 9606
 
-where ``TAXA_ID=9606`` matches the value from *Taxa*, as initially specified in *ncbi_taxa.csv*. Exactly one assembly of an organism is current; there is no way to provision an assembly that is not the current one.
+where ``TAXA_ID=9606`` matches the value from *Taxa*, as initially specified in *ncbi_taxa.csv*.
+
+* If the taxon has no current assembly, ``flask assembly add`` records the assembly the release is built on, as reported by
+  Ensembl, and makes it current (``current_assembly``); ``--alt-name`` (*e.g.* hg38) is only used then. Otherwise it sets up the
+  current assembly; files that exist must have been installed from the same release and archive. In both cases, it then
+  downloads the chain files of the other assemblies of the taxon.
+* If the taxon has no current annotation of that source, ``flask annotation add`` records the release (``annotation_release``)
+  and an annotation on the current assembly, and makes it current (``current_annotation``): the current assembly must be
+  installed (``flask assembly add``), the archive must serve the release, and the release must be built on the current assembly. Otherwise it sets up the current annotation, which must be of that
+  release and archive.
+
+Exactly one assembly of a taxon, and one annotation per source, is current; there is no way to provision others. If the
+set-up of a new assembly or annotation fails, the records created for it are removed, so that the command can be run again,
+*e.g.* with another release. Files that exist, but are incomplete, are never removed: remove them, and run the command again.
+Changing the current assembly or annotation of a taxon is an upgrade.
+
+An annotation references the assembly it is in the coordinate system of, not a taxa: the taxa is reached through the assembly.
+The *archive* of a release records where the provider serves it; Ensembl publishes the mapping of a release onto its archive
+as an HTML list only, so it cannot be derived. It may be empty for a provider that serves no per-release archive.
 
 Data is written to ``DATA_PATH`` (development) or ``HOST_DATA_DIR`` (production).
 

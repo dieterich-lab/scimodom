@@ -10,11 +10,13 @@ from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from scimodom.database.database import Base
 from scimodom.database.models import (
     Annotation,
     AnnotationRelease,
     Assembly,
     CurrentAnnotation,
+    CurrentAssembly,
     GenomicAnnotation,
     Taxa,
 )
@@ -30,6 +32,14 @@ logger = logging.getLogger(__name__)
 
 class AnnotationNotFoundError(Exception):
     """Exception handling for a non-existing Annotation."""
+
+
+class AnnotationVersionError(Exception):
+    """Exception handling for a release that does not match.
+
+    E.g. not served by the source, not built on the current assembly,
+    or not the current annotation.
+    """
 
 
 class GenericAnnotationService(ABC):
@@ -78,18 +88,27 @@ class GenericAnnotationService(ABC):
     def _annotate_data_in_database(self, taxa_id: int, dataset_id: str):
         pass
 
-    def get_current_by_taxa_and_source(
-        self,
-        taxa_id: int,
-        source: str,
-    ) -> Annotation:
-        """Retrieve the current annotation of a taxon by source.
+    @abstractmethod
+    def validate_release(self, assembly: Assembly, release: str, archive: str) -> None:
+        """Check with the source that it serves a release on an assembly.
+
+        Read only.
+
+        :param assembly: Assembly the release must be built on
+        :param release: Release of the source
+        :param archive: Where the source serves the release
+        :raise AnnotationVersionError: If the release does not match
+        """
+        pass
+
+    def get_current(self, taxa_id: int) -> Annotation:
+        """Retrieve the current annotation of a taxon for this source.
 
         :param taxa_id: NCBI taxon
-        :param source: Annotation source
         :raise: AnnotationNotFoundError
         :return: Annotation instance
         """
+        source = self.ANNOTATION_SOURCE
         try:
             return self._session.execute(
                 select(Annotation)
@@ -103,6 +122,98 @@ class GenericAnnotationService(ABC):
         except NoResultFound:
             raise AnnotationNotFoundError(
                 f"No such {source} annotation for taxonomy ID: {taxa_id}."
+            )
+
+    def get_release(self, release: str) -> AnnotationRelease | None:
+        """Get a release of this source, if recorded.
+
+        :param release: Release of this source
+        :return: Release record, or None
+        """
+        return self._session.get(AnnotationRelease, (self.ANNOTATION_SOURCE, release))
+
+    def add_current_records(
+        self,
+        taxa_id: int,
+        release: str,
+        archive: str,
+    ) -> tuple[Annotation, list[Base]]:
+        """Record the current annotation of a taxon that has none.
+
+        For the set-up of a new taxon: the release and annotation
+        records are created if missing, on the current assembly of the
+        taxon, and the taxon points to the annotation. The release is
+        not validated, cf. validate_release. Changing the current
+        annotation of a taxon is an upgrade.
+
+        :param taxa_id: NCBI taxon
+        :param release: Release of this source
+        :param archive: Where this source serves the release
+        :raise AnnotationVersionError: If the taxon has a current
+        annotation of this source, or no current assembly
+        :return: The annotation, and the records created, cf.
+        discard_current_records
+        """
+        source = self.ANNOTATION_SOURCE
+        if self._session.get(CurrentAnnotation, (taxa_id, source)) is not None:
+            raise AnnotationVersionError(
+                f"Taxon '{taxa_id}' already has a current {source} annotation."
+            )
+        current_assembly = self._session.get(CurrentAssembly, taxa_id)
+        if current_assembly is None:
+            raise AnnotationVersionError(
+                f"Taxon '{taxa_id}' has no current assembly: add it first."
+            )
+
+        created: list[Base] = []
+        if self._session.get(AnnotationRelease, (source, release)) is None:
+            annotation_release = AnnotationRelease(
+                source=source, release=release, archive=archive
+            )
+            self._session.add(annotation_release)
+            created.append(annotation_release)
+        assembly_id = current_assembly.assembly_id
+        annotation = self._session.execute(
+            select(Annotation).filter_by(
+                assembly_id=assembly_id, source=source, release=release
+            )
+        ).scalar_one_or_none()
+        if annotation is None:
+            annotation = Annotation(
+                assembly_id=assembly_id, source=source, release=release
+            )
+            self._session.add(annotation)
+            self._session.flush()
+            created.append(annotation)
+        current = CurrentAnnotation(
+            taxa_id=taxa_id, source=source, annotation_id=annotation.id
+        )
+        self._session.add(current)
+        created.append(current)
+        self._session.commit()
+        return annotation, created
+
+    def discard_current_records(self, records: list[Base]) -> None:
+        """Delete records, e.g. after a failed set-up.
+
+        Records are deleted in reverse order of creation, in one
+        transaction. If one cannot be deleted, e.g. it is referenced,
+        none is, and a warning is logged. Never raises, not to lose
+        the original error.
+
+        :param records: Records, as returned by add_current_records
+        """
+        try:
+            self._session.rollback()
+            for record in reversed(records):
+                self._session.delete(record)
+                self._session.flush()
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            logger.warning(
+                "Failed to remove annotation records. Check the database!",
+                exc_info=True,
             )
 
     def get_annotations(

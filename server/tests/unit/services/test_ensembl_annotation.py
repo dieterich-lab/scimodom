@@ -8,11 +8,14 @@ from scimodom.database.models import (
     AnnotationRelease,
     Annotation,
     CurrentAnnotation,
+    Assembly,
+    CurrentAssembly,
     GenomicAnnotation,
 )
 from scimodom.services.annotation import (
     EnsemblAnnotationService,
     AnnotationNotFoundError,
+    AnnotationVersionError,
     IntergenicIdError,
 )
 from scimodom.services.ensembl import EnsemblAssemblyClient
@@ -83,10 +86,6 @@ class MockAssemblyService:
     @staticmethod
     def get_organism(taxa_id):
         return _mock_organism_and_assembly(taxa_id)[0]
-
-    @staticmethod
-    def get_name_for_version(taxa_id):
-        return _mock_organism_and_assembly(taxa_id)[2]
 
 
 def _get_ensembl_annotation_service(
@@ -251,7 +250,7 @@ def test_release_path_follows_the_annotation_not_the_current_assembly(
             update(Annotation).where(Annotation.release == "109").values(assembly_id=3)
         )
     service = _get_ensembl_annotation_service(Session)
-    current = service.get_current_by_taxa_and_source(9606, "ensembl")
+    current = service.get_current(9606)
     assert current.release == "110"
     assert service.get_release_path(current) == Path(
         "/data", "annotation", "Homo_sapiens", "GRCh38", "ensembl", "110"
@@ -352,3 +351,131 @@ def test_get_annotations_without_archive(Session, setup):  # noqa
     row = service.get_annotations(9606)[0]
     assert row["archive"] is None
     assert row["browse_url"] is None
+
+
+# set-up of a new taxon
+
+REST = {
+    "https://jul2023.rest.ensembl.org/info/data": {"releases": [110]},
+    "https://jul2023.rest.ensembl.org/info/assembly/mus_musculus": {
+        "default_coord_system_version": "GRCm38"
+    },
+}
+
+
+def _no_current_mouse_annotation(service):
+    session = service._session
+    session.delete(session.get(CurrentAnnotation, (10090, "ensembl")))
+    session.commit()
+
+
+def _mouse_assembly(service):
+    return service._session.get_one(Assembly, 2)
+
+
+def test_validate_release(Session, setup):  # noqa
+    service = _get_ensembl_annotation_service(Session, REST)
+    service.validate_release(_mouse_assembly(service), "110", "jul2023")
+
+
+def test_validate_release_not_served(Session, setup):  # noqa
+    service = _get_ensembl_annotation_service(Session, REST)
+    with pytest.raises(AnnotationVersionError) as exc:
+        service.validate_release(_mouse_assembly(service), "111", "jul2023")
+    assert str(exc.value) == (
+        "Ensembl archive 'jul2023' serves release(s) [110], but release "
+        "'111' was requested."
+    )
+
+
+def test_validate_release_other_assembly(Session, setup):  # noqa
+    service = _get_ensembl_annotation_service(
+        Session,
+        {
+            **REST,
+            "https://jul2023.rest.ensembl.org/info/assembly/mus_musculus": {
+                "default_coord_system_version": "GRCm39"
+            },
+        },
+    )
+    with pytest.raises(AnnotationVersionError) as exc:
+        service.validate_release(_mouse_assembly(service), "110", "jul2023")
+    assert str(exc.value) == (
+        "Ensembl release '110' is built on 'GRCm39', "
+        "not on the current assembly 'GRCm38'."
+    )
+
+
+def test_get_release(Session, setup):  # noqa
+    service = _get_ensembl_annotation_service(Session)
+    assert service.get_release("110").archive == "jul2023"
+    assert service.get_release("116") is None
+
+
+def test_add_current_records(Session, setup):  # noqa
+    # the release is recorded, the annotation is new
+    service = _get_ensembl_annotation_service(Session)
+    _no_current_mouse_annotation(service)
+    annotation, created = service.add_current_records(10090, "116", "jun2026")
+    session = service._session
+    release = session.get(AnnotationRelease, ("ensembl", "116"))
+    assert release.archive == "jun2026"
+    assert (annotation.assembly_id, annotation.release) == (2, "116")
+    assert service.get_current(10090).id == annotation.id
+    assert created == [
+        release,
+        annotation,
+        session.get(CurrentAnnotation, (10090, "ensembl")),
+    ]
+
+
+def test_add_current_records_existing(Session, setup):  # noqa
+    # release and annotation exist: only the pointer is new
+    service = _get_ensembl_annotation_service(Session)
+    _no_current_mouse_annotation(service)
+    annotation, created = service.add_current_records(10090, "110", "jul2023")
+    assert annotation.id == 2
+    assert created == [service._session.get(CurrentAnnotation, (10090, "ensembl"))]
+
+
+def test_add_current_records_already_current(Session, setup):  # noqa
+    service = _get_ensembl_annotation_service(Session)
+    with pytest.raises(AnnotationVersionError) as exc:
+        service.add_current_records(10090, "110", "jul2023")
+    assert str(exc.value) == ("Taxon '10090' already has a current ensembl annotation.")
+
+
+def test_add_current_records_no_current_assembly(Session, setup):  # noqa
+    service = _get_ensembl_annotation_service(Session)
+    _no_current_mouse_annotation(service)
+    session = service._session
+    session.delete(session.get(CurrentAssembly, 10090))
+    session.commit()
+    with pytest.raises(AnnotationVersionError) as exc:
+        service.add_current_records(10090, "110", "jul2023")
+    assert str(exc.value) == "Taxon '10090' has no current assembly: add it first."
+
+
+def test_discard_current_records(Session, setup):  # noqa
+    service = _get_ensembl_annotation_service(Session)
+    _no_current_mouse_annotation(service)
+    _, created = service.add_current_records(10090, "116", "jun2026")
+    service.discard_current_records(created)
+    with Session() as session:
+        assert session.get(CurrentAnnotation, (10090, "ensembl")) is None
+        assert session.get(AnnotationRelease, ("ensembl", "116")) is None
+        assert session.query(Annotation).count() == 3
+
+
+def test_discard_current_records_referenced(Session, setup):  # noqa
+    # a record still referenced is not deleted, nor is any other
+    service = _get_ensembl_annotation_service(Session)
+    _no_current_mouse_annotation(service)
+    annotation, created = service.add_current_records(10090, "116", "jun2026")
+    session = service._session
+    session.add(GenomicAnnotation(id="ENSMUSG1", annotation_id=annotation.id))
+    session.commit()
+    service.discard_current_records(created)
+    with Session() as session:
+        assert session.get(CurrentAnnotation, (10090, "ensembl")) is not None
+        assert session.get(AnnotationRelease, ("ensembl", "116")) is not None

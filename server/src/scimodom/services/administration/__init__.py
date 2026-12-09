@@ -9,3 +9,11 @@ Rules:
   step without side effects, and an `execute` step that returns a result object.
   Failures that leave work partially done are reported with an exception.
 """
+
+
+class ProvisioningError(Exception):
+    """Failed to provision reference data, e.g. an assembly or an annotation.
+
+    Raised by a plan that cannot be carried out, or by an execute step
+    that failed; the cause is chained.
+    """

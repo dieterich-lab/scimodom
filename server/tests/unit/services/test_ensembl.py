@@ -49,7 +49,9 @@ def test_rest(client):
 
 
 def test_gene_build_parsing():
-    assert EnsemblAssemblyClient.get_coord_system_version(GENE_BUILD) == "GRCh38"
+    assert (
+        EnsemblAssemblyClient.get_default_coord_system_version(GENE_BUILD) == "GRCh38"
+    )
     chroms, top = EnsemblAssemblyClient.get_top_level_regions(GENE_BUILD)
     assert chroms == ["1", "2"]
     assert top == {"1": 10, "2": 20}

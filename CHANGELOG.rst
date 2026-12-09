@@ -28,6 +28,7 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Ensembl 116 GTF files of non-vertebrates (fly, worm) are named after the Ensembl Genomes release (63) :issue:`157`
 - Database: pointer tables for the current assembly and annotation, annotation unique on (assembly, source, release), staging tables for upgrades :issue:`157`
 - The current assembly and annotation are read from the pointer tables; version tables and columns dropped; the release is a string (API, front end, manifest) :issue:`157`
+- Assemblies and annotations are no longer seeded by flask setup upsert: flask assembly add (--alt-name) and flask annotation add (--release, --archive, now required) record them for a new taxon, through provisioning services :issue:`157`
 
 **Added**
 

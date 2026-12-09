@@ -18,6 +18,9 @@ class _SourceAnnotationService(GenericAnnotationService):
     def _annotate_data_in_database(self, taxa_id: int, dataset_id: str):  # noqa
         pass
 
+    def validate_release(self, assembly, release, archive):  # noqa
+        pass
+
 
 def _get_annotation_service(Session, sources=(AnnotationSource.ENSEMBL,)):
     session = Session()

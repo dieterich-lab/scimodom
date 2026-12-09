@@ -30,8 +30,8 @@ class MockEnsemblClient:
     """
 
     get_organism_url_name = staticmethod(EnsemblAssemblyClient.get_organism_url_name)
-    get_coord_system_version = staticmethod(
-        EnsemblAssemblyClient.get_coord_system_version
+    get_default_coord_system_version = staticmethod(
+        EnsemblAssemblyClient.get_default_coord_system_version
     )
     get_top_level_regions = staticmethod(EnsemblAssemblyClient.get_top_level_regions)
     get_assembly_info = staticmethod(EnsemblAssemblyClient.get_assembly_info)
@@ -56,13 +56,13 @@ class MockEnsemblClient:
 
     @staticmethod
     def get_chain_file_url(
-        organism: str, source_assembly: str, target_assembly: str, release: int
+        organism: str, source_assembly: str, target_assembly: str, release: str
     ):
         return f"mock://chain/{source_assembly}_to_{target_assembly}"  # noqa: E231
 
     @staticmethod
     def get_dna_sequence_urls(
-        organism: str, assembly_name: str, chrom: str, release: int
+        organism: str, assembly_name: str, chrom: str, release: str
     ):
         return [
             f"mock://dna/chromosome.{chrom}",  # noqa: E231

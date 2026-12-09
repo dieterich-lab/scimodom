@@ -5,9 +5,6 @@ from typing import Any, ClassVar
 
 from scimodom.database.database import Base, get_session
 from scimodom.database.models import (
-    Annotation,
-    AnnotationRelease,
-    Assembly,
     DetectionMethod,
     Modomics,
     RNAType,
@@ -34,14 +31,13 @@ class SetupService:
         "modomics.csv": Modomics,
         "taxonomy.csv": Taxonomy,
         "ncbi_taxa.csv": Taxa,
-        "assembly.csv": Assembly,
-        "annotation_release.csv": AnnotationRelease,
-        "annotation.csv": Annotation,
         "method.csv": DetectionMethod,
     }
     # NOTE: the order is load-bearing, cf. upsert_all. A table must come
-    # after the tables it references: annotation references assembly and
-    # annotation_release.
+    # after the tables it references: ncbi_taxa references taxonomy.
+    # Assemblies and annotations are not seeded: they are recorded by
+    # flask assembly add and flask annotation add, and changed by an
+    # upgrade, which a seed would revert on every upsert.
 
     def __init__(self, session: Session, file_service: FileService) -> None:
         self._session = session
