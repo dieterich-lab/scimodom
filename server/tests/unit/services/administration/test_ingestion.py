@@ -15,6 +15,7 @@ from scimodom.services.administration.ingestion import (
 from scimodom.services.assembly import AssemblyNotFoundError, AssemblyService
 from scimodom.services.dataset import DatasetService
 from scimodom.services.file import FileService
+from scimodom.services.freeze import WritesFrozenError
 from scimodom.services.permission import PermissionService
 from scimodom.services.project import ProjectService
 from scimodom.services.user import UserService
@@ -85,7 +86,7 @@ def mocks(mocker):
 
 
 @pytest.fixture
-def service(mocks):
+def service(mocks, freeze_service):
     return ProjectIngestionService(
         project_service=mocks.project,
         assembly_service=mocks.assembly,
@@ -94,6 +95,7 @@ def service(mocks):
         permission_service=mocks.permission,
         user_service=mocks.user,
         dataset_service=mocks.dataset,
+        freeze_service=freeze_service,
     )
 
 
@@ -246,6 +248,13 @@ def test_create_project(service, mocks):
     assert (result.project_id, result.user_added) == ("SMID1", None)
     mocks.project.create_project.assert_called_once_with(template, "UUID")
     mocks.user.get_user_by_email.assert_not_called()
+
+
+def test_create_project_frozen(service, mocks, freeze_service):
+    freeze_service.assert_writable.side_effect = WritesFrozenError(3, "staged")
+    with pytest.raises(WritesFrozenError):
+        service.create_project(_template(), "UUID", add_user=True)
+    mocks.project.create_project.assert_not_called()
 
 
 def test_create_project_fails(service, mocks):

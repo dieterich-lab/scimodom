@@ -1,8 +1,10 @@
 import pytest
 
 from scimodom.api.dataset import dataset_api
+from scimodom.api.helpers import register_error_handlers
 from scimodom.services.dataset import DatasetService
 from scimodom.services.exporter import Exporter
+from scimodom.services.freeze import FreezeService
 from scimodom.services.permission import PermissionService
 from scimodom.services.url import DATASET_API_ROUTE
 from scimodom.services.user import UserService
@@ -36,6 +38,7 @@ def services(Session, dataset, mocker):
         file_service=mocker.Mock(),
         validator_service=mock_validator,
         selection_service=mocker.Mock(),
+        freeze_service=FreezeService(Session()),
     )
     mocker.patch(
         "scimodom.api.dataset.get_dataset_service",
@@ -115,3 +118,13 @@ def test_add_dataset_schema(auth_client, services):
         prefix_url("/datasets"), json=DATASET_REQUEST.model_dump()
     )
     validate(SCHEMA, response, 201)
+
+
+def test_add_dataset_frozen_schema(auth_client, services, frozen):
+    # the real chain: DatasetService, FreezeService, the error handler
+    register_error_handlers(auth_client.application)
+    response = auth_client.post(
+        prefix_url("/datasets"), json=DATASET_REQUEST.model_dump()
+    )
+    validate(SCHEMA, response, 503)
+    assert response.headers["Retry-After"] == "3600"

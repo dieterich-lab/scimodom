@@ -19,6 +19,11 @@ from scimodom.services.assembly import (
     AssemblyService,
     get_assembly_service,
 )
+from scimodom.services.freeze import (
+    FreezeService,
+    WritesFrozenError,
+    get_freeze_service,
+)
 from scimodom.utils.specs.enums import AnnotationSource
 
 logger = logging.getLogger(__name__)
@@ -68,15 +73,18 @@ class AnnotationProvisioningService:
 
     :param annotation_service: Annotation service
     :param assembly_service: Assembly service
+    :param freeze_service: Freeze service
     """
 
     def __init__(
         self,
         annotation_service: AnnotationService,
         assembly_service: AssemblyService,
+        freeze_service: FreezeService,
     ) -> None:
         self._annotation_service = annotation_service
         self._assembly_service = assembly_service
+        self._freeze_service = freeze_service
 
     def plan(
         self,
@@ -189,9 +197,14 @@ class AnnotationProvisioningService:
         records in the database is skipped.
 
         :param plan: Plan
-        :raise AnnotationProvisioningError: If the annotation fails
+        :raise AnnotationProvisioningError: If the annotation fails, or if
+        an upgrade freezes writes (nothing is done)
         :return: Provisioning result
         """
+        try:
+            self._freeze_service.assert_writable()
+        except WritesFrozenError as exc:
+            raise AnnotationProvisioningError(str(exc)) from exc
         created = []
         # Any failure is caught: this is the clean-up boundary. The
         # records created are removed, the files and genomic annotation
@@ -226,4 +239,5 @@ def get_annotation_provisioning_service() -> AnnotationProvisioningService:
     return AnnotationProvisioningService(
         annotation_service=get_annotation_service(),
         assembly_service=get_assembly_service(),
+        freeze_service=get_freeze_service(),
     )

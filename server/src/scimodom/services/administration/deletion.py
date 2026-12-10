@@ -4,6 +4,7 @@ from functools import cache
 
 
 from scimodom.services.dataset import DatasetService, get_dataset_service
+from scimodom.services.freeze import FreezeService, get_freeze_service
 from scimodom.services.project import ProjectService, get_project_service
 from scimodom.services.selection import SelectionService, get_selection_service
 
@@ -68,6 +69,7 @@ class ProjectDeletionService:
     :param project_service: Project service
     :param dataset_service: Dataset service
     :param selection_service: Selection service
+    :param freeze_service: Freeze service
     """
 
     def __init__(
@@ -75,10 +77,12 @@ class ProjectDeletionService:
         project_service: ProjectService,
         dataset_service: DatasetService,
         selection_service: SelectionService,
+        freeze_service: FreezeService,
     ) -> None:
         self._project_service = project_service
         self._dataset_service = dataset_service
         self._selection_service = selection_service
+        self._freeze_service = freeze_service
 
     def plan(self, project_id: str) -> ProjectDeletionPlan:
         """Describe what deleting a project would remove.
@@ -102,12 +106,15 @@ class ProjectDeletionService:
 
         :param plan: Plan
         :type plan: ProjectDeletionPlan
+        :raises WritesFrozenError: If an upgrade freezes writes (nothing
+        is deleted)
         :raises NoResultFound: If the project no longer exists
         :raises ProjectDeletionError: If a dataset or the project could
         not be deleted. The exception states what was deleted.
         :returns: Result
         :rtype: ProjectDeletionResult
         """
+        self._freeze_service.assert_writable()
         project = self._project_service.get_by_id(plan.project_id)
         pending = [dataset.id for dataset in project.datasets]
         deleted: list[str] = []
@@ -149,4 +156,5 @@ def get_project_deletion_service() -> ProjectDeletionService:
         project_service=get_project_service(),
         dataset_service=get_dataset_service(),
         selection_service=get_selection_service(),
+        freeze_service=get_freeze_service(),
     )

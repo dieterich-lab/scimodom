@@ -16,6 +16,7 @@ from scimodom.services.annotation.gtrnadb import GtRNAdbAnnotationService
 from scimodom.services.assembly import AssemblyService
 from scimodom.services.bedtools import BedToolsService
 from scimodom.services.data import DataService
+from scimodom.services.freeze import FreezeService
 from scimodom.services.selection import SelectionService
 from scimodom.services.dataset import DatasetService
 from scimodom.services.ensembl import EnsemblAssemblyClient
@@ -288,6 +289,7 @@ def _get_dataset_service(session, tmp_path):
         file_service=file_service,
         validator_service=validator_service,
         selection_service=SelectionService(session, gene_service=gene_service),
+        freeze_service=FreezeService(session),
     )
 
 

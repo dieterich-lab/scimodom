@@ -12,6 +12,7 @@ from scimodom.services.assembly import AssemblyService
 from scimodom.services.ensembl import EnsemblAssemblyClient
 from scimodom.services.external import ExternalService
 from scimodom.services.file import FileService
+from scimodom.services.freeze import FreezeService
 from scimodom.services.web import WebService
 from tests.mocks.enums import MockEnsembl
 
@@ -51,7 +52,8 @@ def mock_services(mocker, Session, tmp_path):
     mocker.patch(
         "scimodom.cli.assembly.get_assembly_provisioning_service",
         return_value=AssemblyProvisioningService(
-            assembly_service=_get_assembly_service(Session, tmp_path)
+            assembly_service=_get_assembly_service(Session, tmp_path),
+            freeze_service=FreezeService(Session()),
         ),
     )
 

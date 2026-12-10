@@ -7,6 +7,7 @@ import pytest
 from scimodom.api.attachment import dataset_attachment_api
 from scimodom.services.file import FileService
 from scimodom.services.dataset import DatasetService
+from scimodom.services.freeze import FreezeService
 from scimodom.services.permission import PermissionService
 from scimodom.services.url import DATASET_ATTACHMENT_API_ROUTE
 from scimodom.services.user import UserService
@@ -49,6 +50,7 @@ def services(Session, bam_file, mocker, tmp_path):
         file_service=file_service,
         validator_service=mocker.Mock(),
         selection_service=mocker.Mock(),
+        freeze_service=FreezeService(Session()),
     )
     mocker.patch(
         "scimodom.api.helpers.validation.get_dataset_service",

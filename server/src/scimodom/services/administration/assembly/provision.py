@@ -13,6 +13,11 @@ from scimodom.services.assembly import (
     AssemblyVersionError,
     get_assembly_service,
 )
+from scimodom.services.freeze import (
+    FreezeService,
+    WritesFrozenError,
+    get_freeze_service,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -73,10 +78,14 @@ class AssemblyProvisioningService:
     """Provide a utility class to set up assemblies.
 
     :param assembly_service: Assembly service
+    :param freeze_service: Freeze service
     """
 
-    def __init__(self, assembly_service: AssemblyService) -> None:
+    def __init__(
+        self, assembly_service: AssemblyService, freeze_service: FreezeService
+    ) -> None:
         self._assembly_service = assembly_service
+        self._freeze_service = freeze_service
 
     def plan(
         self,
@@ -162,9 +171,14 @@ class AssemblyProvisioningService:
         Existing assemblies are skipped.
 
         :param plan: Plan
-        :raise AssemblyProvisioningError: If the current assembly fails
+        :raise AssemblyProvisioningError: If the current assembly fails,
+        or if an upgrade freezes writes (nothing is done)
         :return: Provisioning result
         """
+        try:
+            self._freeze_service.assert_writable()
+        except WritesFrozenError as exc:
+            raise AssemblyProvisioningError(str(exc)) from exc
         created = []
         # Any failure is caught: this is the clean-up boundary. The
         # records created are removed, the files were removed by
@@ -219,4 +233,7 @@ def get_assembly_provisioning_service() -> AssemblyProvisioningService:
 
     :return: Assembly provisioning service instance
     """
-    return AssemblyProvisioningService(assembly_service=get_assembly_service())
+    return AssemblyProvisioningService(
+        assembly_service=get_assembly_service(),
+        freeze_service=get_freeze_service(),
+    )

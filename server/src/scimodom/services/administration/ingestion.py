@@ -17,6 +17,7 @@ from scimodom.services.assembly import (
 )
 from scimodom.services.dataset import DatasetService, get_dataset_service
 from scimodom.services.file import FileService, get_file_service
+from scimodom.services.freeze import FreezeService, get_freeze_service
 from scimodom.services.permission import PermissionService, get_permission_service
 from scimodom.services.project import ProjectService, get_project_service
 from scimodom.services.user import NoSuchUser, UserService, get_user_service
@@ -128,6 +129,7 @@ class ProjectIngestionService:
     :param permission_service: Permission service
     :param user_service: User service
     :param dataset_service: Dataset service
+    :param freeze_service: Freeze service
     """
 
     def __init__(
@@ -139,6 +141,7 @@ class ProjectIngestionService:
         permission_service: PermissionService,
         user_service: UserService,
         dataset_service: DatasetService,
+        freeze_service: FreezeService,
     ) -> None:
         self._project_service = project_service
         self._assembly_service = assembly_service
@@ -147,6 +150,7 @@ class ProjectIngestionService:
         self._permission_service = permission_service
         self._user_service = user_service
         self._dataset_service = dataset_service
+        self._freeze_service = freeze_service
 
     # project request (template)
 
@@ -269,12 +273,15 @@ class ProjectIngestionService:
         :param request_uuid: Request UUID
         :param add_user: Associate the project contact
         (email) with the project, if this user exists.
+        :raises WritesFrozenError: If an upgrade freezes writes (nothing
+        is created).
         :raises Exception: If the project cannot be created
         (nothing is created).
         :raises UserAssociationError: If the project was created, but
         the user could not be added.
         :return: Result
         """
+        self._freeze_service.assert_writable()
         project_id = self._project_service.create_project(template, request_uuid)
         if not add_user:
             return ProjectIngestionResult(project_id)
@@ -525,4 +532,5 @@ def get_project_ingestion_service() -> ProjectIngestionService:
         permission_service=get_permission_service(),
         user_service=get_user_service(),
         dataset_service=get_dataset_service(),
+        freeze_service=get_freeze_service(),
     )

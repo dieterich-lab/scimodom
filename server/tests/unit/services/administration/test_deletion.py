@@ -2,6 +2,7 @@ import pytest
 from sqlalchemy.exc import NoResultFound
 
 from scimodom.services.dataset import DatasetService
+from scimodom.services.freeze import WritesFrozenError
 from scimodom.services.project import ProjectService
 from scimodom.services.selection import SelectionService
 from scimodom.services.administration.deletion import (
@@ -18,7 +19,7 @@ def _dataset(mocker, dataset_id, title="title"):
 
 
 @pytest.fixture
-def services(mocker):
+def services(mocker, freeze_service):
     calls = mocker.Mock()  # records the order of calls across services
     project_service = mocker.create_autospec(ProjectService, instance=True)
     dataset_service = mocker.create_autospec(DatasetService, instance=True)
@@ -26,12 +27,14 @@ def services(mocker):
     calls.attach_mock(selection_service.delete_selections_by_dataset, "selection")
     calls.attach_mock(dataset_service.delete_dataset, "dataset")
     calls.attach_mock(project_service.delete_project, "project")
-    return calls, project_service, dataset_service, selection_service
+    return calls, project_service, dataset_service, selection_service, freeze_service
 
 
 def _service(services):
-    _, project_service, dataset_service, selection_service = services
-    return ProjectDeletionService(project_service, dataset_service, selection_service)
+    _, project_service, dataset_service, selection_service, freeze_service = services
+    return ProjectDeletionService(
+        project_service, dataset_service, selection_service, freeze_service
+    )
 
 
 def _project(mocker, project_service, dataset_ids):
@@ -77,6 +80,15 @@ def test_execute(mocker, services):
         mocker.call.dataset(b),
         mocker.call.project(project),
     ]
+
+
+def test_execute_frozen(mocker, services):
+    _project(mocker, services[1], ["A", "B"])
+    services[4].assert_writable.side_effect = WritesFrozenError(3, "staged")
+    with pytest.raises(WritesFrozenError):
+        _service(services).execute(ProjectDeletionPlan("SMID1", "t"))
+    # nothing is deleted, not even a selection
+    assert services[0].mock_calls == []
 
 
 def test_execute_project_without_datasets(mocker, services):

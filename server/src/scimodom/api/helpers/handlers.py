@@ -5,7 +5,9 @@ import logging
 from flask import Flask
 from werkzeug.exceptions import HTTPException
 
-from .errors import create_error_response
+from scimodom.services.freeze import WritesFrozenError
+
+from .errors import create_error_response, create_writes_frozen_response
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +16,8 @@ def register_error_handlers(app: Flask) -> None:
     """Register error handlers.
 
     Standardize API error handling for unhandled
-    Flask/Werkzeug and unexpected errors.
+    Flask/Werkzeug and unexpected errors. A write refused
+    during an upgrade is a 503, wherever it is raised.
 
     NOTE: flask-jwt-extended authentication errors
     are not handled; they retain their native format
@@ -28,6 +31,10 @@ def register_error_handlers(app: Flask) -> None:
     def _handle_http_exception(error: HTTPException):
         status_code = error.code or 500
         return create_error_response(status_code, error.name, error.description)
+
+    @app.errorhandler(WritesFrozenError)
+    def _handle_writes_frozen(error: WritesFrozenError):
+        return create_writes_frozen_response(error)
 
     @app.errorhandler(Exception)
     def _handle_uncaught_exception(error: Exception):

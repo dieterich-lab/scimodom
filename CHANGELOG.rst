@@ -30,6 +30,7 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - The current assembly and annotation are read from the pointer tables; version tables and columns dropped; the release is a string (API, front end, manifest) :issue:`157`
 - Assemblies and annotations are no longer seeded by flask setup upsert: flask assembly add (--alt-name) and flask annotation add (--release, --archive, now required) record them for a new taxon, through provisioning services :issue:`157`
 - Upgrade orchestrator: states, error codes, dataset staging, report directory; flask upgrade list, status, abort :issue:`157`
+- Write freeze during an upgrade: dataset add/update/delete, project add/delete, assembly and annotation set-up are refused; 503 in the API :issue:`157`
 
 **Added**
 

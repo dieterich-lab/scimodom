@@ -24,6 +24,7 @@ from scimodom.database.models import (
 )
 from scimodom.services.annotation import AnnotationService, get_annotation_service
 from scimodom.services.file import FileService, get_file_service
+from scimodom.services.freeze import FreezeService, get_freeze_service
 from scimodom.services.selection import SelectionService, get_selection_service
 from scimodom.services.validator import (
     DatasetUpdateError,
@@ -47,6 +48,7 @@ class DatasetService:
     :param file_service: File service instance
     :param validator_service: Validator service instance
     :param selection_service: Selection service instance
+    :param freeze_service: Freeze service instance
     """
 
     def __init__(
@@ -56,12 +58,14 @@ class DatasetService:
         file_service: FileService,
         validator_service: ValidatorService,
         selection_service: SelectionService,
+        freeze_service: FreezeService,
     ):
         self._session = session
         self._annotation_service = annotation_service
         self._file_service = file_service
         self._validator_service = validator_service
         self._selection_service = selection_service
+        self._freeze_service = freeze_service
 
     def get_by_id(self, dataset_id: str) -> Dataset:
         """Retrieve dataset by EUFID.
@@ -179,9 +183,13 @@ class DatasetService:
         annotation records are updated; the metadata and modifications cannot
         be changed. When provided with dry_run_flag, validate the update without
         writing to the database. Default is None.
+        :raise WritesFrozenError: If an upgrade freezes writes (not for
+        a dry run)
         :return: EUFID; 'DRYRUNDRYRUN' is returned for a dry run that does not
         target an existing dataset.
         """
+        if not dry_run_flag:
+            self._freeze_service.assert_writable()
         update_flag = dataset_id is not None
         if update_flag:
             try:
@@ -234,7 +242,9 @@ class DatasetService:
         the file system after the commit.
 
         :param dataset: Dataset instance to delete
+        :raise WritesFrozenError: If an upgrade freezes writes
         """
+        self._freeze_service.assert_writable()
         try:
             self._delete_data_records(dataset.id)
             self._session.execute(
@@ -382,4 +392,5 @@ def get_dataset_service() -> DatasetService:
         file_service=get_file_service(),
         validator_service=get_validator_service(),
         selection_service=get_selection_service(),
+        freeze_service=get_freeze_service(),
     )

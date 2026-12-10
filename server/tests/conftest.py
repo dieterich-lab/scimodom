@@ -11,6 +11,7 @@ pytest_plugins = [
     "tests.fixtures.dataset",
     "tests.fixtures.bam_file",
     "tests.fixtures.annotation",
+    "tests.fixtures.upgrade",
 ]
 
 

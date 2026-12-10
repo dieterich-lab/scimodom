@@ -4,10 +4,12 @@ import logging
 
 from scimodom.services.external import get_external_service
 from scimodom.services.file import CacheNotAvailableException
+from scimodom.services.freeze import WritesFrozenError
 
 logger = logging.getLogger(__name__)
 
 CACHE_RETRY_AFTER = 30  # seconds
+WRITES_FROZEN_RETRY_AFTER = 3600  # seconds, an upgrade takes hours
 
 
 class ClientResponseException(Exception):
@@ -106,6 +108,23 @@ def create_cache_unavailable_response(
         "The data is being generated. Please try again in a minute.",
     )
     return body, status, {"Retry-After": str(CACHE_RETRY_AFTER)}
+
+
+def create_writes_frozen_response(
+    exc: WritesFrozenError,
+) -> tuple[dict[str, str], int, dict[str, str]]:
+    """Construct an error response for a write during an upgrade.
+
+    :param exc: The exception
+    :return: Error response tuple (body, status, headers)
+    """
+    body, status = create_error_response(
+        503,
+        str(exc),
+        "Sci-ModoM is being upgraded: changes are disabled for now. "
+        "Please try again later.",
+    )
+    return body, status, {"Retry-After": str(WRITES_FROZEN_RETRY_AFTER)}
 
 
 def _get_file_too_large_message(max_size: int):

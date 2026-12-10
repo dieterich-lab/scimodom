@@ -69,6 +69,8 @@ paths:
           description: Liftover failed
         "501":
           description: RNA type annotation not implemented
+        "503":
+          $ref: "#/components/responses/WritesFrozenError"
   /users/me/datasets:
     get:
       tags:
@@ -173,6 +175,8 @@ components:
       $ref: "_common.yaml#/components/responses/ForbiddenError"
     UnprocessableContentError:
       $ref: "_common.yaml#/components/responses/UnprocessableContentError"
+    WritesFrozenError:
+      $ref: "_common.yaml#/components/responses/WritesFrozenError"
   schemas:
     AddDatasetBody:
       type: object

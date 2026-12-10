@@ -146,6 +146,11 @@ report directory, ``DATA_PATH/upgrade/<id>/``, which also holds ``plan.json`` an
 ``flask upgrade status`` shows the state of an upgrade (by default, the one in progress), its datasets, the error, and what to
 do next. An upgrade can be aborted at any time before the switch. No other upgrade can start until it is completed or aborted.
 
+While writes are frozen (``planned``, ``staged``, ``validated``), the commands and requests that change data are refused:
+``dataset add`` and ``dataset batch`` (not with ``--dry-run``), ``project add``, ``project delete``, ``assembly add``,
+``annotation add``, and dataset upload (the API returns 503 with ``Retry-After``). A write that started just before the
+upgrade was created is caught by its validation.
+
 
 .. _project_data_setup:
 

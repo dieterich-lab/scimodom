@@ -4,6 +4,7 @@ import pytest
 from flask import Flask, abort
 
 from scimodom.api.helpers import register_error_handlers
+from scimodom.services.freeze import WritesFrozenError
 
 
 @pytest.fixture
@@ -24,6 +25,10 @@ def app():
     @app.get("/raise")
     def raise_error():
         raise RuntimeError("boom")
+
+    @app.post("/frozen")
+    def frozen():
+        raise WritesFrozenError(3, "staged")
 
     return app
 
@@ -70,3 +75,18 @@ def test_uncaught_exception_returns_500(client, caplog):
         "if the problem persists."
     )
     assert caplog.messages[0] == "Unhandled exception while processing request: boom"
+
+
+def test_writes_frozen_returns_503(client):
+    response = client.post("/frozen")
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "3600"
+    assert response.json["message"] == (
+        "Writes are frozen during upgrade 3 (staged). "
+        "Try again once it is switched or aborted."
+    )
+    assert response.json["user_message"] == (
+        "Sci-ModoM is being upgraded: changes are disabled for now. "
+        "Please try again later."
+    )

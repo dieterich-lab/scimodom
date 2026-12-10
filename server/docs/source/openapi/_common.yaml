@@ -47,6 +47,19 @@ components:
         JWT signature verification failed, invalid or expired token
     InternalServerError:
       description: Internal Server Error
+    WritesFrozenError:
+      description: >-
+        Writes are frozen during an upgrade.
+        Retry after `Retry-After` seconds
+      headers:
+        Retry-After:
+          description: Seconds to wait before the request is repeated
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     CacheUnavailableError:
       description: >-
         The cached data was never generated. This is done in the background.

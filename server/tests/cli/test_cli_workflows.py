@@ -52,8 +52,10 @@ from scimodom.services.administration.annotation.provision import (
     AnnotationProvisioningResult,
     AnnotationProvisioningService,
 )
-from scimodom.services.assembly import AssemblyNotFoundError
+from scimodom.services.annotation import AnnotationService
+from scimodom.services.assembly import AssemblyNotFoundError, AssemblyService
 from scimodom.services.external import ExternalService
+from scimodom.services.freeze import FreezeService
 
 
 @pytest.fixture
@@ -171,6 +173,16 @@ def test_add_project_assembly_not_found(mocker, test_runner):
 # assembly add
 
 ASSEMBLY_PLAN = AssemblyProvisioningPlan(1, 9606, "GRCh38", "110", "jul2023")
+ASSEMBLY_ARGS = [
+    "assembly",
+    "add",
+    "--yes",
+    "--release",
+    "110",
+    "--archive",
+    "jul2023",
+    "9606",
+]
 
 
 @pytest.fixture
@@ -388,6 +400,32 @@ def test_annotation_add_execute_fails(test_runner, annotation_provisioning_servi
 
 
 # upgrade
+
+
+@pytest.mark.parametrize("command", ["assembly", "annotation"])
+def test_taxon_setup_frozen(Session, test_runner, mocker, frozen, command):
+    # real provisioning service and freeze check, mocked domain services
+    freeze_service = FreezeService(Session())
+    if command == "assembly":
+        service = AssemblyProvisioningService(
+            mocker.create_autospec(AssemblyService, instance=True), freeze_service
+        )
+        plan, args = ASSEMBLY_PLAN, ASSEMBLY_ARGS
+    else:
+        service = AnnotationProvisioningService(
+            mocker.create_autospec(AnnotationService, instance=True),
+            mocker.create_autospec(AssemblyService, instance=True),
+            freeze_service,
+        )
+        plan, args = ANNOTATION_PLAN, ANNOTATION_ARGS
+    mocker.patch.object(service, "plan", return_value=plan)
+    mocker.patch(
+        f"scimodom.cli.{command}.get_{command}_provisioning_service",
+        return_value=service,
+    )
+    result = test_runner.invoke(args=args)
+    assert result.exit_code == 1
+    assert f"Writes are frozen during upgrade {frozen} (staged)." in result.stderr
 
 
 @pytest.fixture

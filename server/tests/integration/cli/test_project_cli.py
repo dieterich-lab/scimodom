@@ -31,6 +31,7 @@ from scimodom.services.data import DataService
 from scimodom.services.dataset import DatasetService
 from scimodom.services.ensembl import EnsemblAssemblyClient
 from scimodom.services.external import ExternalService
+from scimodom.services.freeze import FreezeService
 from scimodom.services.gene import GeneService
 from scimodom.services.modification import ModificationService
 from scimodom.services.file import FileService
@@ -213,6 +214,7 @@ def _get_dataset_service(Session, tmp_path):
         file_service=_get_file_service(Session, tmp_path),
         validator_service=_get_validator_service(Session, tmp_path),
         selection_service=_get_selection_service(Session, tmp_path),
+        freeze_service=FreezeService(Session()),
     )
 
 
@@ -243,6 +245,7 @@ def _get_project_ingestion_service(Session, tmp_path):
         permission_service=_get_permission_service(Session),
         user_service=_get_user_service(Session),
         dataset_service=_get_dataset_service(Session, tmp_path),
+        freeze_service=FreezeService(Session()),
     )
 
 
@@ -251,6 +254,7 @@ def _get_project_deletion_service(Session, tmp_path):
         project_service=_get_project_service(Session, tmp_path),
         dataset_service=_get_dataset_service(Session, tmp_path),
         selection_service=_get_selection_service(Session, tmp_path),
+        freeze_service=FreezeService(Session()),
     )
 
 
@@ -540,3 +544,26 @@ def test_delete_project(
     for chart_type in SunburstChartType:
         with open(Path(d, f"sunburst_{chart_type.value}.json")) as fh:
             assert fh.read() == EXPECTED_CHARTS[chart_type.value]
+
+
+def test_delete_project_frozen(
+    Session, test_runner, bam_file, project_selection, mock_services, frozen, caplog
+):
+    models = (Project, Dataset, Data, BamFile, Selection)
+
+    def _counts():
+        with Session() as session:
+            return [
+                session.scalar(select(func.count()).select_from(model))
+                for model in models
+            ]
+
+    counts = _counts()
+    result = test_runner.invoke(args=["project", "delete", "--yes", "12345678"])
+    assert result.exit_code == 1
+    assert (
+        "Failed to delete project '12345678'. "
+        f"Writes are frozen during upgrade {frozen} (staged)." in caplog.text
+    )
+    # nothing is deleted, not even a selection
+    assert _counts() == counts

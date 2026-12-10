@@ -89,6 +89,7 @@ def add_dataset():
     not enough segments, or signature verification failed
     :statuscode 500: Internal Server Error (or failed liftover)
     :statuscode 501: Not Implemented - RNA type annotation
+    :statuscode 503: Service Unavailable - upgrade in progress
     """
     try:
         dataset_form = DatasetPostRequest.model_validate_json(request.get_data())

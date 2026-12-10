@@ -26,6 +26,7 @@ from scimodom.services.data import DataService
 from scimodom.services.dataset import DatasetService
 from scimodom.services.ensembl import EnsemblAssemblyClient
 from scimodom.services.external import ExternalService
+from scimodom.services.freeze import FreezeService
 from scimodom.services.gene import GeneService
 from scimodom.services.modification import ModificationService
 from scimodom.services.file import FileService
@@ -279,6 +280,7 @@ def _get_dataset_service(Session, tmp_path):
         file_service=_get_file_service(Session, tmp_path),
         validator_service=_get_validator_service(Session, tmp_path),
         selection_service=_get_selection_service(Session, tmp_path),
+        freeze_service=FreezeService(Session()),
     )
 
 
@@ -375,6 +377,7 @@ def mock_services(mocker, Session, tmp_path, test_runner):
             permission_service=mocker.Mock(),
             user_service=mocker.Mock(),
             dataset_service=_get_dataset_service(Session, tmp_path),
+            freeze_service=FreezeService(Session()),
         ),
     )
 
@@ -718,3 +721,56 @@ def test_add_dataset_in_batch(
     for chart_type in SunburstChartType:
         with open(Path(d, f"sunburst_{chart_type.value}.json")) as fh:
             assert fh.read() == EXPECTED_CHARTS_IN_BATCH[chart_type.value]
+
+
+@pytest.mark.datafiles(Path(DATA_DIR, "file1.bedrmod"))
+def test_add_dataset_frozen(
+    Session,
+    test_runner,
+    datafiles,
+    selection,
+    project_selection,
+    project,
+    test_data,
+    mock_services,
+    frozen,
+    caplog,
+):
+    smid = project[0].id
+    result = test_runner.invoke(args=_add_args(datafiles, smid))
+    assert result.exit_code == 1
+    assert (
+        f"Failed to create dataset. Writes are frozen during upgrade {frozen} "
+        "(staged)." in caplog.text
+    )
+    # a dry run is not refused
+    result = test_runner.invoke(args=_add_args(datafiles, smid, "--dry-run"))
+    assert result.exit_code == 0
+    with Session() as session:
+        assert session.scalar(select(func.count()).select_from(Dataset)) == 0
+
+
+@pytest.mark.datafiles(Path(DATA_DIR, "file1.bedrmod"))
+@pytest.mark.datafiles(Path(DATA_DIR, "file2.bedrmod"))
+def test_add_dataset_in_batch_frozen(
+    Session,
+    test_runner,
+    datafiles,
+    selection,
+    test_data,
+    test_request,
+    mock_services,
+    frozen,
+    caplog,
+):
+    result = test_runner.invoke(
+        args=["dataset", "batch", "--yes", "test_request", datafiles.as_posix()]
+    )
+    assert result.exit_code == 1
+    assert (
+        f"Failed to create project. Writes are frozen during upgrade {frozen}"
+        in caplog.text
+    )
+    # refused before the project is created
+    with Session() as session:
+        assert session.scalar(select(func.count()).select_from(Project)) == 0

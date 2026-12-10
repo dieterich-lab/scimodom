@@ -17,6 +17,7 @@ from scimodom.services.assembly import (
     AssemblyManifestNotFoundError,
     AssemblyService,
 )
+from scimodom.services.freeze import WritesFrozenError
 from scimodom.utils.specs.enums import AnnotationSource
 
 ENSEMBL = AnnotationSource.ENSEMBL
@@ -46,12 +47,14 @@ def assembly_service(mocker):
     return service
 
 
-def _service(annotation_service, assembly_service):
-    return AnnotationProvisioningService(annotation_service, assembly_service)
+def _service(annotation_service, assembly_service, freeze_service):
+    return AnnotationProvisioningService(
+        annotation_service, assembly_service, freeze_service
+    )
 
 
-def test_plan(annotation_service, assembly_service):
-    plan = _service(annotation_service, assembly_service).plan(
+def test_plan(annotation_service, assembly_service, freeze_service):
+    plan = _service(annotation_service, assembly_service, freeze_service).plan(
         ENSEMBL, 9606, "110", "jul2023"
     )
     assert plan == PLAN
@@ -60,9 +63,11 @@ def test_plan(annotation_service, assembly_service):
 
 
 @pytest.mark.parametrize("release,archive", [("116", "jun2026"), ("110", "feb2023")])
-def test_plan_other_release(annotation_service, assembly_service, release, archive):
+def test_plan_other_release(
+    annotation_service, assembly_service, release, archive, freeze_service
+):
     with pytest.raises(AnnotationProvisioningError) as exc:
-        _service(annotation_service, assembly_service).plan(
+        _service(annotation_service, assembly_service, freeze_service).plan(
             ENSEMBL, 9606, release, archive
         )
     assert str(exc.value) == (
@@ -71,16 +76,16 @@ def test_plan_other_release(annotation_service, assembly_service, release, archi
     )
 
 
-def test_plan_gtrnadb(annotation_service, assembly_service):
+def test_plan_gtrnadb(annotation_service, assembly_service, freeze_service):
     with pytest.raises(AnnotationProvisioningError):
-        _service(annotation_service, assembly_service).plan(
+        _service(annotation_service, assembly_service, freeze_service).plan(
             AnnotationSource.GTRNADB, 9606, "19", "x"
         )
 
 
-def test_plan_new_annotation(annotation_service, assembly_service):
+def test_plan_new_annotation(annotation_service, assembly_service, freeze_service):
     annotation_service.get_current.side_effect = AnnotationNotFoundError
-    plan = _service(annotation_service, assembly_service).plan(
+    plan = _service(annotation_service, assembly_service, freeze_service).plan(
         ENSEMBL, 9606, "116", "jun2026"
     )
     assert plan == NEW_PLAN
@@ -90,25 +95,27 @@ def test_plan_new_annotation(annotation_service, assembly_service):
     )
 
 
-def test_plan_new_annotation_no_current_assembly(annotation_service, assembly_service):
+def test_plan_new_annotation_no_current_assembly(
+    annotation_service, assembly_service, freeze_service
+):
     annotation_service.get_current.side_effect = AnnotationNotFoundError
     assembly_service.get_current.side_effect = NoResultFound
     with pytest.raises(AnnotationProvisioningError) as exc:
-        _service(annotation_service, assembly_service).plan(
+        _service(annotation_service, assembly_service, freeze_service).plan(
             ENSEMBL, 9606, "116", "jun2026"
         )
     assert str(exc.value) == "Taxon '9606' has no current assembly: add it first."
 
 
 def test_plan_new_annotation_assembly_not_installed(
-    annotation_service, assembly_service
+    annotation_service, assembly_service, freeze_service
 ):
     annotation_service.get_current.side_effect = AnnotationNotFoundError
     assembly_service.get_coord_system_versions.side_effect = (
         AssemblyManifestNotFoundError
     )
     with pytest.raises(AnnotationProvisioningError) as exc:
-        _service(annotation_service, assembly_service).plan(
+        _service(annotation_service, assembly_service, freeze_service).plan(
             ENSEMBL, 9606, "116", "jun2026"
         )
     assert str(exc.value) == (
@@ -119,12 +126,12 @@ def test_plan_new_annotation_assembly_not_installed(
 
 
 def test_plan_new_annotation_other_assembly_installed(
-    annotation_service, assembly_service
+    annotation_service, assembly_service, freeze_service
 ):
     annotation_service.get_current.side_effect = AnnotationNotFoundError
     assembly_service.get_coord_system_versions.return_value = ["GRCh37"]
     with pytest.raises(AnnotationProvisioningError) as exc:
-        _service(annotation_service, assembly_service).plan(
+        _service(annotation_service, assembly_service, freeze_service).plan(
             ENSEMBL, 9606, "116", "jun2026"
         )
     assert str(exc.value) == (
@@ -137,12 +144,12 @@ def test_plan_new_annotation_other_assembly_installed(
 
 
 def test_plan_new_annotation_release_other_archive(
-    mocker, annotation_service, assembly_service
+    mocker, annotation_service, assembly_service, freeze_service
 ):
     annotation_service.get_current.side_effect = AnnotationNotFoundError
     annotation_service.get_release.return_value = mocker.Mock(archive="jul2026")
     with pytest.raises(AnnotationProvisioningError) as exc:
-        _service(annotation_service, assembly_service).plan(
+        _service(annotation_service, assembly_service, freeze_service).plan(
             ENSEMBL, 9606, "116", "jun2026"
         )
     assert str(exc.value) == (
@@ -162,40 +169,58 @@ def test_plan_new_annotation_release_other_archive(
     ],
 )
 def test_plan_new_annotation_not_valid(
-    annotation_service, assembly_service, failure, message
+    annotation_service, assembly_service, failure, message, freeze_service
 ):
     annotation_service.get_current.side_effect = AnnotationNotFoundError
     annotation_service.validate_release.side_effect = failure
     with pytest.raises(AnnotationProvisioningError) as exc:
-        _service(annotation_service, assembly_service).plan(
+        _service(annotation_service, assembly_service, freeze_service).plan(
             ENSEMBL, 9606, "116", "jun2026"
         )
     assert str(exc.value) == message
     assert exc.value.__cause__ is failure
 
 
-def test_execute(annotation_service, assembly_service):
-    result = _service(annotation_service, assembly_service).execute(PLAN)
+def test_execute(annotation_service, assembly_service, freeze_service):
+    result = _service(annotation_service, assembly_service, freeze_service).execute(
+        PLAN
+    )
     assert result == AnnotationProvisioningResult(9606, ENSEMBL, 2, "110")
     annotation_service.add_current_records.assert_not_called()
     annotation_service.create_current.assert_called_once_with(ENSEMBL, 9606)
 
 
-def test_execute_fails(annotation_service, assembly_service):
+@pytest.mark.parametrize("plan", [PLAN, NEW_PLAN])
+def test_execute_frozen(annotation_service, assembly_service, freeze_service, plan):
+    failure = WritesFrozenError(3, "staged")
+    freeze_service.assert_writable.side_effect = failure
+    with pytest.raises(AnnotationProvisioningError) as exc:
+        _service(annotation_service, assembly_service, freeze_service).execute(plan)
+    assert str(exc.value) == str(failure)
+    assert exc.value.__cause__ is failure
+    # nothing is done
+    assert annotation_service.mock_calls == []
+
+
+def test_execute_fails(annotation_service, assembly_service, freeze_service):
     failure = RuntimeError("download failed")
     annotation_service.create_current.side_effect = failure
     with pytest.raises(AnnotationProvisioningError) as exc:
-        _service(annotation_service, assembly_service).execute(PLAN)
+        _service(annotation_service, assembly_service, freeze_service).execute(PLAN)
     assert exc.value.__cause__ is failure
     # nothing was recorded
     annotation_service.discard_current_records.assert_called_once_with(ENSEMBL, [])
 
 
-def test_execute_new_annotation(mocker, annotation_service, assembly_service):
+def test_execute_new_annotation(
+    mocker, annotation_service, assembly_service, freeze_service
+):
     annotation = mocker.Mock()
     annotation.id = 4
     annotation_service.add_current_records.return_value = (annotation, ["records"])
-    result = _service(annotation_service, assembly_service).execute(NEW_PLAN)
+    result = _service(annotation_service, assembly_service, freeze_service).execute(
+        NEW_PLAN
+    )
     assert result == AnnotationProvisioningResult(9606, ENSEMBL, 4, "116")
     annotation_service.add_current_records.assert_called_once_with(
         ENSEMBL, 9606, "116", "jun2026"
@@ -203,11 +228,13 @@ def test_execute_new_annotation(mocker, annotation_service, assembly_service):
     annotation_service.discard_current_records.assert_not_called()
 
 
-def test_execute_new_annotation_fails(mocker, annotation_service, assembly_service):
+def test_execute_new_annotation_fails(
+    mocker, annotation_service, assembly_service, freeze_service
+):
     annotation_service.add_current_records.return_value = (mocker.Mock(), ["records"])
     annotation_service.create_current.side_effect = FileExistsError
     with pytest.raises(AnnotationProvisioningError):
-        _service(annotation_service, assembly_service).execute(NEW_PLAN)
+        _service(annotation_service, assembly_service, freeze_service).execute(NEW_PLAN)
     # the command can be run again, e.g. with another release
     annotation_service.discard_current_records.assert_called_once_with(
         ENSEMBL, ["records"]

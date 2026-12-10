@@ -10,6 +10,7 @@ from scimodom.services.administration.assembly.provision import (
     AssemblyProvisioningService,
 )
 from scimodom.services.assembly import AssemblyService, AssemblyVersionError
+from scimodom.services.freeze import WritesFrozenError
 
 PLAN = AssemblyProvisioningPlan(
     assembly_id=1,
@@ -35,18 +36,20 @@ def assembly_service(mocker):
     return service
 
 
-def test_plan(assembly_service):
-    plan = AssemblyProvisioningService(assembly_service).plan(9606, "110", "jul2023")
+def test_plan(assembly_service, freeze_service):
+    plan = AssemblyProvisioningService(assembly_service, freeze_service).plan(
+        9606, "110", "jul2023"
+    )
     assert plan == PLAN
     assembly_service.get_current.assert_called_once_with(9606)
     assembly_service.create_current.assert_not_called()
 
 
-def test_plan_new_assembly(assembly_service):
+def test_plan_new_assembly(assembly_service, freeze_service):
     # no current assembly: the one the release is built on
     assembly_service.get_current.side_effect = NoResultFound
     assembly_service.get_default_coord_system_version.return_value = "GRCh38"
-    plan = AssemblyProvisioningService(assembly_service).plan(
+    plan = AssemblyProvisioningService(assembly_service, freeze_service).plan(
         9606, "110", "jul2023", alt_name="hg38"
     )
     assert plan == NEW_PLAN
@@ -78,20 +81,24 @@ def test_plan_new_assembly(assembly_service):
         ),
     ],
 )
-def test_plan_new_assembly_fails(assembly_service, method, failure, message):
+def test_plan_new_assembly_fails(
+    assembly_service, method, failure, message, freeze_service
+):
     # only provisioning errors reach the caller, with their cause
     assembly_service.get_current.side_effect = NoResultFound
     getattr(assembly_service, method).side_effect = failure
     with pytest.raises(AssemblyProvisioningError) as exc:
-        AssemblyProvisioningService(assembly_service).plan(9606, "110", "jul2023")
+        AssemblyProvisioningService(assembly_service, freeze_service).plan(
+            9606, "110", "jul2023"
+        )
     assert str(exc.value) == message
     assert exc.value.__cause__ is failure
     assert isinstance(exc.value, ProvisioningError)
 
 
-def test_plan_alt_name_of_current_assembly(assembly_service):
+def test_plan_alt_name_of_current_assembly(assembly_service, freeze_service):
     with pytest.raises(AssemblyProvisioningError) as exc:
-        AssemblyProvisioningService(assembly_service).plan(
+        AssemblyProvisioningService(assembly_service, freeze_service).plan(
             9606, "110", "jul2023", alt_name="GRCh38"
         )
     assert str(exc.value) == (
@@ -100,8 +107,8 @@ def test_plan_alt_name_of_current_assembly(assembly_service):
     )
 
 
-def test_execute(mocker, assembly_service):
-    result = AssemblyProvisioningService(assembly_service).execute(PLAN)
+def test_execute(mocker, assembly_service, freeze_service):
+    result = AssemblyProvisioningService(assembly_service, freeze_service).execute(PLAN)
     assembly_service.create_current.assert_called_once_with(
         assembly_service.get_by_id.return_value, release="110", archive="jul2023"
     )
@@ -116,11 +123,23 @@ def test_execute(mocker, assembly_service):
     assert result.is_complete
 
 
-def test_execute_current_fails(assembly_service):
+@pytest.mark.parametrize("plan", [PLAN, NEW_PLAN])
+def test_execute_frozen(assembly_service, freeze_service, plan):
+    failure = WritesFrozenError(3, "staged")
+    freeze_service.assert_writable.side_effect = failure
+    with pytest.raises(AssemblyProvisioningError) as exc:
+        AssemblyProvisioningService(assembly_service, freeze_service).execute(plan)
+    assert str(exc.value) == str(failure)
+    assert exc.value.__cause__ is failure
+    # nothing is done
+    assert assembly_service.mock_calls == []
+
+
+def test_execute_current_fails(assembly_service, freeze_service):
     failure = RuntimeError("download failed")
     assembly_service.create_current.side_effect = failure
     with pytest.raises(AssemblyProvisioningError) as exc:
-        AssemblyProvisioningService(assembly_service).execute(PLAN)
+        AssemblyProvisioningService(assembly_service, freeze_service).execute(PLAN)
     assert str(exc.value) == (
         "Failed to provision current assembly 'GRCh38'. download failed"
     )
@@ -132,10 +151,10 @@ def test_execute_current_fails(assembly_service):
     assembly_service.add_version.assert_not_called()
 
 
-def test_execute_other_assembly_fails(mocker, assembly_service):
+def test_execute_other_assembly_fails(mocker, assembly_service, freeze_service):
     failure = RuntimeError("no chain file")
     assembly_service.add_version.side_effect = [failure, None]
-    result = AssemblyProvisioningService(assembly_service).execute(PLAN)
+    result = AssemblyProvisioningService(assembly_service, freeze_service).execute(PLAN)
     # all are attempted
     assert assembly_service.add_version.call_count == 2
     assert result.added == ["NCBI36"]
@@ -143,20 +162,20 @@ def test_execute_other_assembly_fails(mocker, assembly_service):
     assert not result.is_complete
 
 
-def test_execute_new_assembly(assembly_service):
+def test_execute_new_assembly(assembly_service, freeze_service):
     assembly = assembly_service.get_by_id.return_value
     assembly_service.add_current_records.return_value = (assembly, ["records"])
-    AssemblyProvisioningService(assembly_service).execute(NEW_PLAN)
+    AssemblyProvisioningService(assembly_service, freeze_service).execute(NEW_PLAN)
     assembly_service.add_current_records.assert_called_once_with(9606, "GRCh38", "hg38")
     assembly_service.create_current.assert_called_once_with(assembly, "110", "jul2023")
     assembly_service.discard_current_records.assert_not_called()
 
 
-def test_execute_new_assembly_fails(assembly_service):
+def test_execute_new_assembly_fails(assembly_service, freeze_service):
     assembly = assembly_service.get_by_id.return_value
     assembly_service.add_current_records.return_value = (assembly, ["records"])
     assembly_service.create_current.side_effect = RuntimeError("download failed")
     with pytest.raises(AssemblyProvisioningError):
-        AssemblyProvisioningService(assembly_service).execute(NEW_PLAN)
+        AssemblyProvisioningService(assembly_service, freeze_service).execute(NEW_PLAN)
     # the command can be run again, e.g. with another release
     assembly_service.discard_current_records.assert_called_once_with(["records"])

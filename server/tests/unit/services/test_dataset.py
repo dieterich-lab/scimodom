@@ -17,6 +17,7 @@ from scimodom.database.models import (
     User,
 )
 from scimodom.services.dataset import DatasetService
+from scimodom.services.freeze import FreezeService, WritesFrozenError
 from scimodom.services.selection import SelectionService
 from scimodom.services.validator import _DatasetImportContext, DatasetUpdateError
 from scimodom.utils.importer.bed_importer import EufImporter
@@ -132,6 +133,7 @@ def _get_dataset_service(session):
         file_service=MockFileService(session),
         validator_service=MockValidatorService(),
         selection_service=SelectionService(session, gene_service=MockGeneService()),
+        freeze_service=FreezeService(session),
     )
 
 
@@ -572,6 +574,34 @@ def test_import_dataset_update_fail(Session, selection, dataset, project):  # no
         )
     assert str(exc.value) == "No such dataset: 'XXXXXXXXXXXX'."
     assert exc.type == DatasetUpdateError
+
+
+# write freeze
+
+
+@pytest.mark.parametrize("update", [False, True])
+def test_import_dataset_frozen(Session, dataset, project, frozen, update):  # noqa
+    kwargs = {"dataset_id": dataset[0].id} if update else {}
+    counts = _counts(Session())
+    service = _get_dataset_service(Session())
+    with pytest.raises(WritesFrozenError):
+        _import(service, project[0].id, **kwargs)
+    assert _counts(Session()) == counts
+    assert service._annotation_service._annotated is False
+
+
+def test_import_dataset_dry_run_not_frozen(Session, selection, project, frozen):  # noqa
+    # a dry run writes nothing
+    service = _get_dataset_service(Session())
+    assert _import(service, project[0].id, dry_run_flag=True) == "DRYRUNDRYRUN"
+
+
+def test_delete_dataset_frozen(Session, dataset, bam_file, frozen):
+    counts = _counts(Session())
+    service = _get_dataset_service(Session())
+    with pytest.raises(WritesFrozenError):
+        service.delete_dataset(dataset[0])
+    assert _counts(Session()) == counts
 
 
 def test_delete_dataset(Session, dataset, bam_file):
