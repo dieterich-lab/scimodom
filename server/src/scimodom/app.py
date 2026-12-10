@@ -75,6 +75,7 @@ def create_app():
     from scimodom.cli.dataset import dataset_cli
     from scimodom.cli.cache import cache_cli
     from scimodom.cli.setup import setup_cli
+    from scimodom.cli.upgrade import upgrade_cli
 
     app.register_blueprint(assembly_cli)
     app.register_blueprint(annotation_cli)
@@ -82,6 +83,7 @@ def create_app():
     app.register_blueprint(dataset_cli)
     app.register_blueprint(cache_cli)
     app.register_blueprint(setup_cli)
+    app.register_blueprint(upgrade_cli)
 
     JWTManager(app)
 

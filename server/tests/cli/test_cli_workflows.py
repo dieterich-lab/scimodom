@@ -8,6 +8,7 @@ from sqlalchemy.exc import NoResultFound
 
 from scimodom.cli.annotation import annotation_cli
 from scimodom.cli.assembly import assembly_cli
+from scimodom.cli.upgrade import upgrade_cli
 from scimodom.cli.dataset import dataset_cli
 from scimodom.cli.project import project_cli
 from scimodom.services.administration.assembly.provision import (
@@ -32,6 +33,19 @@ from scimodom.services.administration.ingestion import (
     ProjectTemplateError,
     ProjectIngestionService,
 )
+from scimodom.services.administration.upgrade import (
+    UpgradeError,
+    UpgradeNotFoundError,
+    UpgradeOrchestrator,
+    UpgradeStatus,
+)
+from scimodom.utils.specs.upgrade import (
+    ACTIONS,
+    UpgradeDatasetState,
+    UpgradeErrorCode,
+    UpgradeState,
+    UpgradeStep,
+)
 from scimodom.services.administration.annotation.provision import (
     AnnotationProvisioningError,
     AnnotationProvisioningPlan,
@@ -47,6 +61,7 @@ def test_runner():
     app = Flask(__name__)
     app.register_blueprint(annotation_cli)
     app.register_blueprint(assembly_cli)
+    app.register_blueprint(upgrade_cli)
     app.register_blueprint(dataset_cli)
     app.register_blueprint(project_cli)
     yield app.test_cli_runner()
@@ -370,6 +385,72 @@ def test_annotation_add_execute_fails(test_runner, annotation_provisioning_servi
     result = test_runner.invoke(args=ANNOTATION_ARGS)
     assert result.exit_code == 1
     assert "Failed to provision." in result.output
+
+
+# upgrade
+
+
+@pytest.fixture
+def orchestrator(mocker):
+    service = mocker.create_autospec(UpgradeOrchestrator, instance=True)
+    service.get_status.return_value = UpgradeStatus(
+        upgrade_id=1,
+        source="ensembl",
+        release="116",
+        archive="jun2026",
+        state=UpgradeState.PLANNED,
+        next_step=UpgradeStep.STAGE,
+        error_code=UpgradeErrorCode.DATASETS_FAILED,
+        action=ACTIONS[UpgradeStep.STAGE].format(id=1),
+        datasets={UpgradeDatasetState.STAGED: 2, UpgradeDatasetState.FAILED: 1},
+        report_dir=Path("/data/upgrade/1"),
+    )
+    mocker.patch("scimodom.cli.upgrade.get_upgrade_orchestrator", return_value=service)
+    return service
+
+
+def test_upgrade_status_none_in_progress(test_runner, orchestrator):
+    orchestrator.get_in_progress.return_value = None
+    result = test_runner.invoke(args=["upgrade", "status"])
+    assert result.exit_code == 0
+    assert "No upgrade in progress." in result.output
+
+
+def test_upgrade_status(test_runner, orchestrator):
+    result = test_runner.invoke(args=["upgrade", "status", "1"])
+    assert result.exit_code == 0
+    assert result.output.splitlines() == [
+        "Upgrade 1: ensembl release 116 (jun2026)",
+        "State: planned",
+        "Next step: stage",
+        "Datasets: failed 1, staged 2",
+        "Reports: /data/upgrade/1",
+        "Error (datasets_failed): Staging failed for some datasets.",
+        "Details: /data/upgrade/1/upgrade.log",
+        "Fix the cause, then 'flask upgrade resume 1' stages the failed and "
+        "pending datasets, or 'flask upgrade abort 1'.",
+    ]
+
+
+def test_upgrade_status_not_found(test_runner, orchestrator):
+    orchestrator.get_status.side_effect = UpgradeNotFoundError("No such upgrade 2.")
+    result = test_runner.invoke(args=["upgrade", "status", "2"])
+    assert result.exit_code == 1
+    assert "No such upgrade 2." in result.output
+
+
+def test_upgrade_abort(test_runner, orchestrator):
+    result = test_runner.invoke(args=["upgrade", "abort", "--yes", "1"])
+    assert result.exit_code == 0
+    assert "Upgrade 1 aborted." in result.output
+    orchestrator.abort.assert_called_once_with(1)
+
+
+def test_upgrade_abort_fails(test_runner, orchestrator):
+    orchestrator.abort.side_effect = UpgradeError("Upgrade 1 is switched.")
+    result = test_runner.invoke(args=["upgrade", "abort", "--yes", "1"])
+    assert result.exit_code == 1
+    assert "Upgrade 1 is switched." in result.output
 
 
 # dataset batch

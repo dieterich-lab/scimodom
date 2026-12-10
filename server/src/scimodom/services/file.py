@@ -105,6 +105,7 @@ class FileService:
     METADATA_DEST: ClassVar[str] = "metadata"
     REQUEST_DEST: ClassVar[str] = "project_requests"
     BAM_DEST: ClassVar[str] = "bam_files"
+    UPGRADE_DEST: ClassVar[str] = "upgrade"
 
     def __init__(
         self,
@@ -132,6 +133,7 @@ class FileService:
             self._get_gene_cache_dir(),
             self._get_index_cache_dir(),
             self._get_bam_files_parent_dir(),
+            self._get_upgrade_parent_dir(),
         ]:
             self._create_folder(path)
 
@@ -1037,6 +1039,45 @@ class FileService:
             self._session.rollback()
             raise
         self.remove_files([path])
+
+    # Upgrade reports
+
+    def create_upgrade_dir(self, upgrade_id: int) -> Path:
+        """Create the report directory of an upgrade.
+
+        :param upgrade_id: Upgrade ID
+        :raise FileExistsError: If it exists, e.g. left over by an
+        upgrade of a database restored from a backup
+        :return: Directory path
+        """
+        path = self.get_upgrade_dir(upgrade_id)
+        path.mkdir()
+        return path
+
+    def get_upgrade_dir(self, upgrade_id: int) -> Path:
+        """Get the report directory of an upgrade.
+
+        :param upgrade_id: Upgrade ID
+        :return: Directory path
+        """
+        return Path(self._get_upgrade_parent_dir(), str(upgrade_id))
+
+    def write_upgrade_report(self, upgrade_id: int, name: str, content: str) -> Path:
+        """Write a report file of an upgrade, replacing it if it exists.
+
+        :param upgrade_id: Upgrade ID
+        :param name: File name, e.g. plan.json
+        :param content: File content
+        :return: File path
+        """
+        path = Path(self.get_upgrade_dir(upgrade_id), name)
+        tmp = path.with_name(f".{name}.tmp")
+        tmp.write_text(content)
+        os.replace(tmp, path)
+        return path
+
+    def _get_upgrade_parent_dir(self) -> Path:
+        return Path(self._data_path, self.UPGRADE_DEST)
 
     def _get_bam_files_parent_dir(self) -> Path:
         return Path(self._data_path, self.BAM_DEST)

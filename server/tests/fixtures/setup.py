@@ -100,7 +100,6 @@ def setup(Session):
         CurrentAnnotation(taxa_id=9606, source="ensembl", annotation_id=1),
         CurrentAnnotation(taxa_id=10090, source="ensembl", annotation_id=2),
     ]
-    add.extend(current)
     method = [
         DetectionMethod(
             id="0ee048bc", cls="NGS 2nd generation", meth="Chemical-assisted sequencing"
@@ -117,4 +116,7 @@ def setup(Session):
     add.extend(method)
     session = Session()
     session.add_all(add)
+    # the pointers have no relationship to order them by (foreign keys)
+    session.flush()
+    session.add_all(current)
     session.commit()

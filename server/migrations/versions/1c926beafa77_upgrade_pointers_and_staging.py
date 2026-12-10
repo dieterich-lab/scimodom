@@ -21,8 +21,9 @@ branch_labels = None
 depends_on = None
 
 
-# an upgrade in any other state is in progress
-UPGRADE_DONE_STATES = ("switched", "aborted")
+# an upgrade in any other state is in progress, cf. UpgradeState.is_final
+# (switched: its cleanup may still need the staging tables)
+UPGRADE_FINAL_STATES = ("completed", "aborted")
 
 
 def _refuse_if_any(bind, query: str, message: str) -> None:
@@ -249,11 +250,11 @@ def downgrade() -> None:
     bind = op.get_bind()
 
     # MariaDB DDL is not transactional: all guards before any change
-    states = ", ".join(f"'{state}'" for state in UPGRADE_DONE_STATES)
+    states = ", ".join(f"'{state}'" for state in UPGRADE_FINAL_STATES)
     _refuse_if_any(
         bind,
         f"SELECT id, state FROM upgrade WHERE state NOT IN ({states})",
-        "Upgrade in progress, abort it first (upgrade / state)",
+        "Upgrade in progress, resume or abort it first (upgrade / state)",
     )
     _refuse_if_any(
         bind,

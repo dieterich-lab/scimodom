@@ -231,6 +231,23 @@ To execute the tests, run under the *server* directory:
 
 The backend contract tests fail if the merged specs look older than the fragments (an mtime check that can false-alarm; re-generate the docs if this ever happens). To run the deselected test that validates assembly creation, use the ``-m network`` flag. This test takes several minutes to complete as it relies on successful download from Ensembl.
 
+The upgrade integration tests also run on MariaDB with the ``-m mariadb`` flag, given an empty database in ``SCIMODOM_TEST_MARIADB_URI`` (a database with tables is refused). They are deselected by default. The simplest is a throwaway container, separate from the development database, kept in memory only, and removed when stopped:
+
+.. code-block:: bash
+
+  docker run --rm -d --name scimodom-test-db \
+    -p 127.0.0.1:3308:3306 --tmpfs /var/lib/mysql \
+    -e MARIADB_RANDOM_ROOT_PASSWORD=1 \
+    -e MARIADB_DATABASE=test -e MARIADB_USER=test -e MARIADB_PASSWORD=test \
+    docker.io/mariadb:11.2
+  # wait until this succeeds
+  docker exec scimodom-test-db healthcheck.sh --connect --innodb_initialized
+  SCIMODOM_TEST_MARIADB_URI='mysql+mysqldb://test:test@127.0.0.1:3308/test' \
+    pytest -m mariadb tests/integration/services/test_upgrade.py
+  docker stop scimodom-test-db
+
+The password is not a secret: the user exists only in this container, reachable from the local host only.
+
 **Client tests**
 
 ``npm run test:unit`` cover the services and utils; ``npm run test:openapi`` generates TypeScript types from the merged specs with ``openapi-typescript`` into git-ignored *tests/api/.schemas*. The *contract.test-d.ts* file is then type-checked against the hand-written interfaces (vitest does not run *.test-d.ts files*, so CI must run type-check). The frontend generation fails if *_include* is missing (re-generate the docs if this ever happens).

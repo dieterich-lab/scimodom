@@ -116,6 +116,37 @@ reads it from there, so it stays true after an upgrade changes what is current.
     verified against the manifest.
 
 
+Upgrade
+^^^^^^^
+
+An upgrade moves the taxa of an annotation source to a new release, and some of them to a new assembly, while the site stays
+up. Its steps are recorded in the database (``upgrade``), one upgrade at a time; from its creation until it is switched or
+aborted, writes are frozen. One upgrade at a time is checked when an upgrade is created, not locked: two administrators must
+not run upgrades at the same time on the same database. The state of an upgrade is the last step it completed:
+
+* ``planned``: created; staging writes only to the staging tables (``upgrade_*``), new directories, and new rows nothing points
+  to yet. Each dataset is staged in its own transaction; a failed dataset is recorded, and staging moves on.
+* ``staged``: every dataset is staged.
+* ``validated``: the staged rows were validated against live.
+* ``switched``: live was switched in one transaction; writes are no longer frozen.
+* ``completed``: the upgrade was cleaned up after the switch (*e.g.* the gene cache moved into place, the staging tables
+  emptied). A failed cleanup can be resumed until the upgrade is completed.
+* ``aborted``: before the switch, what the upgrade created that nothing points to was deleted, and the staging tables were emptied; live was never
+  involved. Files are left in place.
+
+A step that fails leaves the state unchanged, and records an error code; its details are logged to ``upgrade.log`` in the
+report directory, ``DATA_PATH/upgrade/<id>/``, which also holds ``plan.json`` and ``per_dataset.tsv``.
+
+.. code-block:: bash
+
+    flask upgrade list
+    flask upgrade status [UPGRADE_ID]
+    flask upgrade abort [OPTIONS] UPGRADE_ID
+
+``flask upgrade status`` shows the state of an upgrade (by default, the one in progress), its datasets, the error, and what to
+do next. An upgrade can be aborted at any time before the switch. No other upgrade can start until it is completed or aborted.
+
+
 .. _project_data_setup:
 
 Project and data management
