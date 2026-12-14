@@ -134,6 +134,8 @@ def get_modification_records_count():
 def get_modification_sites():
     """Get modifications per site.
 
+    A site is given by taxon, coordinates, and strand.
+
     :param request: The request with search parameters.
     :return: JSON object with all metadata associated with
     a modification site.
@@ -145,12 +147,13 @@ def get_modification_sites():
     try:
         taxa_id = get_valid_taxa_id()
         coords = get_valid_coords(taxa_id)
+        strand = get_valid_strand()
     except ClientResponseException as exc:
         return exc.response_tuple
 
     modification_service = get_modification_service()
     records = modification_service.get_modification_site(
-        coords.chrom, coords.start, coords.end
+        taxa_id, coords.chrom, coords.start, coords.end, strand
     )
     records["records"] = [
         {**r, "strand": r["strand"].value} for r in records["records"]

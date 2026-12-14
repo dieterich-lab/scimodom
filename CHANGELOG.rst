@@ -12,12 +12,17 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Liftover of thick coordinates :issue:`122`
 - Add unique constraint to data records
 - OverflowError :issue:`180`
+- Modification site: records of other taxa and of the other strand are no longer reported :issue:`214`
+- Search by chromosome window: the start is bounded by the window end (same results, smaller index range) :issue:`214`
+- Modification site table: only records of other datasets with the same modification (name) are listed :issue:`214`
 
 **Changed**
 
 - Update to euf-specs v2 :issue:`167`, :issue:`175`
 - Database migration :issue:`167`
 - Display of missing coverage and frequency for BED6
+- API: ``strand`` is required for ``/modifications/sites``, ``/sites/context`` and ``/sites/targets`` :issue:`214`
+- API: the record identifier in ``/modifications/records`` is ``data_id`` (was ``id``) :issue:`214`
 
 **Added**
 

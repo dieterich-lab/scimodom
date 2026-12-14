@@ -265,7 +265,7 @@ class MockBedtoolsService:
 class MockModificationService:
     RECORDS: ClassVar = [
         {
-            "id": 1,
+            "data_id": 1,
             "chrom": "17",
             "start": 100001,
             "end": 100002,
@@ -285,7 +285,7 @@ class MockModificationService:
             "reference_id": 96,
         },
         {
-            "id": 4,
+            "data_id": 4,
             "chrom": "1",
             "start": 20652450,
             "end": 20652451,
@@ -379,9 +379,11 @@ class MockModificationService:
 
     @staticmethod
     def get_modification_site(
+        taxa_id: int,
         chrom: str,
         start: int,
         end: int,
+        strand: Strand,
     ) -> dict[str, list[str, Any]]:
         return {"records": MockModificationService.SITEWISE_RECORDS.copy()}
 
@@ -594,6 +596,44 @@ def test_get_modification_sites(test_client, mock_services):
     ]
     assert response.status_code == 200
     assert response.json["records"] == expected_records
+
+
+@pytest.mark.parametrize(
+    "strand,expected",
+    [
+        ("&strand=-", Strand.REVERSE),
+        ("&strand=%2B", Strand.FORWARD),
+        ("&strand=.", Strand.UNDEFINED),
+    ],
+)
+def test_get_modification_sites_by_taxa_and_strand(
+    test_client, mock_services, mocker, strand, expected
+):
+    spy = mocker.spy(MockModificationService, "get_modification_site")
+    url = f"/sites?chrom=1&chromStart=944239&chromEnd=944240&taxaId=10090{strand}"
+    response = test_client.get(url)
+    assert response.status_code == 200
+    spy.assert_called_once_with(10090, "1", 944239, 944240, expected)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/sites?chrom=1&chromStart=944239&chromEnd=944240&taxaId=9606",
+        "/sites/context?window=1&chrom=1&chromStart=944239&chromEnd=944240&taxaId=9606",
+        "/sites/targets?target=MIRNA&taxaId=9606&chrom=1&chromStart=3284723&chromEnd=3284724",
+    ],
+)
+def test_get_modification_sites_missing_strand(test_client, mock_services, url):
+    response = test_client.get(url)
+    assert response.status_code == 400
+    assert response.json["message"] == "Missing required parameter: 'strand'"
+
+
+def test_get_modification_sites_bad_strand(test_client, mock_services):
+    url = "/sites?chrom=1&chromStart=944239&chromEnd=944240&taxaId=9606&strand=x"
+    response = test_client.get(url)
+    assert response.status_code == 400
 
 
 def test_get_modification_context(test_client, mock_services):

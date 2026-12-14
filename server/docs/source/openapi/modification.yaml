@@ -79,6 +79,9 @@ paths:
       tags:
         - Site
       summary: Get modification site
+      description: >-
+        Records at exactly these coordinates, on this strand, for this
+        taxon.
       parameters:
         - $ref: "#/components/parameters/taxaIdQueryParam"
         - $ref: "#/components/parameters/chromRequiredQueryParam"
@@ -330,14 +333,17 @@ components:
     strandQueryParam:
       in: query
       name: strand
-      required: false
+      required: true
       schema:
         type: string
         enum:
           - "+"
           - "-"
           - "."
-        default: "."
+      description: >-
+        Strand of the site. "." only matches unstranded records (sites),
+        gives the forward sequence (context), and matches no stranded
+        target (targets).
     windowQueryParam:
       in: query
       name: window
@@ -442,7 +448,7 @@ components:
               - gene_name
               - gene_biotype
               - feature
-              - id
+              - data_id
               - dataset_id
             properties:
               chrom:
@@ -498,7 +504,7 @@ components:
                 type: string
                 nullable: true
                 description: Gene feature
-              id:
+              data_id:
                 type: integer
                 description: Data record identifier
               dataset_id:

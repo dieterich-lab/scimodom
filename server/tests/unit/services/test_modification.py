@@ -29,7 +29,7 @@ Coord = namedtuple("Coord", "chrom start end")
 
 RECORDS = [
     {
-        "id": 4,
+        "data_id": 4,
         "chrom": "1",
         "start": 20652450,
         "end": 20652451,
@@ -49,7 +49,7 @@ RECORDS = [
         "reference_id": 96,
     },
     {
-        "id": 5,
+        "data_id": 5,
         "chrom": "1",
         "start": 87328672,
         "end": 87328673,
@@ -69,7 +69,7 @@ RECORDS = [
         "reference_id": 96,
     },
     {
-        "id": 6,
+        "data_id": 6,
         "chrom": "1",
         "start": 104153268,
         "end": 104153269,
@@ -89,7 +89,7 @@ RECORDS = [
         "reference_id": 96,
     },
     {
-        "id": 7,
+        "data_id": 7,
         "chrom": "1",
         "start": 194189297,
         "end": 194189298,
@@ -109,7 +109,7 @@ RECORDS = [
         "reference_id": 96,
     },
     {
-        "id": 1,
+        "data_id": 1,
         "chrom": "17",
         "start": 100001,
         "end": 100002,
@@ -129,7 +129,7 @@ RECORDS = [
         "reference_id": 96,
     },
     {
-        "id": 4,
+        "data_id": 4,
         "chrom": "1",
         "start": 20652450,
         "end": 20652451,
@@ -149,7 +149,7 @@ RECORDS = [
         "reference_id": 96,
     },
     {
-        "id": 7,
+        "data_id": 7,
         "chrom": "1",
         "start": 194189297,
         "end": 194189298,
@@ -231,7 +231,7 @@ def _mock_build_query(
 
     query = (
         select(
-            Data.id,
+            Data.id.label("data_id"),
             Data.chrom,
             Data.start,
             Data.end,
@@ -687,12 +687,14 @@ def test_get_modification_records_by_gene_no_filters(
         page_params=PageParams(),
     )
     assert response["total"] == expected_total
-    assert [r["id"] for r in response["records"]] == expected_ids
+    assert [r["data_id"] for r in response["records"]] == expected_ids
 
 
 def test_get_modification_site(Session, dataset):  # noqa
     modification_service = _get_modification_service(Session())
-    response = modification_service.get_modification_site("17", 100001, 100002)
+    response = modification_service.get_modification_site(
+        9606, "17", 100001, 100002, Strand.FORWARD
+    )
     assert len(response["records"]) == 2
     # query has no ORDER BY, so the row order is DB-dependent!
     # It's just the insertion order in SQLite; it will not be guaranteed in MySQL.
@@ -708,5 +710,77 @@ def test_get_modification_site(Session, dataset):  # noqa
 
 def test_get_modification_site_no_site(Session, dataset):  # noqa
     modification_service = _get_modification_service(Session())
-    response = modification_service.get_modification_site("17", 100001, 100003)
+    response = modification_service.get_modification_site(
+        9606, "17", 100001, 100003, Strand.FORWARD
+    )
     assert len(response["records"]) == 0
+
+
+def test_get_modification_site_by_taxa(Session, dataset):  # noqa
+    # the mouse copy of 17:100001-100002 (+) is a different site
+    _add_mouse_dataset(Session(), n_sites=1)
+    modification_service = _get_modification_service(Session())
+    human = modification_service.get_modification_site(
+        9606, "17", 100001, 100002, Strand.FORWARD
+    )
+    mouse = modification_service.get_modification_site(
+        10090, "17", 100001, 100002, Strand.FORWARD
+    )
+    assert sorted(r["dataset_id"] for r in human["records"]) == [
+        "dataset00001",
+        "dataset00002",
+    ]
+    assert [r["dataset_id"] for r in mouse["records"]] == ["dataset00099"]
+    assert mouse["records"][0]["taxa_short_name"] == "M. musculus"
+
+
+def test_get_modification_site_by_strand(Session, dataset):  # noqa
+    # same coordinates, other strand: a different site
+    with Session() as session:
+        template = session.get(Data, 1)
+        session.add(
+            Data(
+                dataset_id="dataset00003",
+                modification_id=template.modification_id,
+                chrom=template.chrom,
+                start=template.start,
+                end=template.end,
+                name=template.name,
+                score=template.score,
+                strand=Strand.REVERSE,
+                thick_start=template.thick_start,
+                thick_end=template.thick_end,
+                item_rgb=template.item_rgb,
+                coverage=template.coverage,
+                frequency=template.frequency,
+            )
+        )
+        session.commit()
+    modification_service = _get_modification_service(Session())
+    forward = modification_service.get_modification_site(
+        9606, "17", 100001, 100002, Strand.FORWARD
+    )
+    reverse = modification_service.get_modification_site(
+        9606, "17", 100001, 100002, Strand.REVERSE
+    )
+    undefined = modification_service.get_modification_site(
+        9606, "17", 100001, 100002, Strand.UNDEFINED
+    )
+    assert sorted(r["dataset_id"] for r in forward["records"]) == [
+        "dataset00001",
+        "dataset00002",
+    ]
+    assert [r["dataset_id"] for r in reverse["records"]] == ["dataset00003"]
+    assert undefined["records"] == []
+
+
+def test_apply_chrom_filters_bounds_start():
+    # start < chrom_end is implied, but bounds the index range
+    query = ModificationService._apply_chrom_filters(
+        select(Data.id),
+        SearchParams(chrom="1", chrom_start=100, chrom_end=200),
+    )
+    sql = str(query.compile(compile_kwargs={"literal_binds": True}))
+    assert "data.start >= 100" in sql
+    assert "data.start < 200" in sql
+    assert 'data."end" <= 200' in sql or "data.end <= 200" in sql

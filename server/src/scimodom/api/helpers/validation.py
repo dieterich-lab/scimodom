@@ -228,14 +228,17 @@ def get_optional_valid_coords(
 
 
 def get_valid_strand() -> Strand:
-    """Parse optional genomic strand.
+    """Parse required genomic strand.
 
-    NOTE: strand defaults to Strand.UNDEFINED (".")
+    A site is given by its coordinates and strand: there is no
+    default. "." is accepted, but only matches unstranded records
+    (sites), gives the forward sequence (context), and matches no
+    stranded target (targets).
 
-    :raises ClientResponseException: 400, 404
+    :raises ClientResponseException: 400
     :return: Strand
     """
-    strand = request.args.get("strand", default=".", type=str)
+    strand: str = _get_required_query_param("strand")
     try:
         return Strand(strand)
     except ValueError:

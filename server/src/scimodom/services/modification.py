@@ -28,7 +28,7 @@ from scimodom.services.annotation import (
     get_annotation_service,
 )
 from scimodom.services.file import FileService, get_file_service
-from scimodom.utils.specs.enums import AnnotationSource, IndexCacheType
+from scimodom.utils.specs.enums import AnnotationSource, IndexCacheType, Strand
 
 
 @dataclass(kw_only=True)
@@ -199,15 +199,23 @@ class ModificationService:
 
     def get_modification_site(
         self,
+        taxa_id: int,
         chrom: str,
         start: int,
         end: int,
+        strand: Strand,
     ) -> dict[str, list[dict[str, Any]]]:
         """Retrieve information related to a modification site.
 
+        A site is given by its taxon, coordinates, and strand: records
+        of other taxa with the same chromosome name, or on the other
+        strand, are not the same site.
+
+        :param taxa_id: Taxon identifier
         :param chrom: Chromosome
-        :param chrom_start: Chromosome start
-        :param chrom_end: Chromosome end
+        :param start: Chromosome start
+        :param end: Chromosome end
+        :param strand: Strand
         :return: The query results
         """
         query = (
@@ -232,7 +240,13 @@ class ModificationService:
             .join_from(Dataset, Organism, Dataset.inst_organism)
             .join_from(Dataset, DetectionTechnology, Dataset.inst_technology)
             .join_from(Organism, Taxa, Organism.inst_taxa)
-            .where(Data.chrom == chrom, Data.start == start, Data.end == end)
+            .where(
+                Organism.taxa_id == taxa_id,
+                Data.chrom == chrom,
+                Data.start == start,
+                Data.end == end,
+                Data.strand == strand,
+            )
         )
         query = self._add_modomics_ref(query)
 
@@ -340,7 +354,7 @@ class ModificationService:
 
         query = (
             select(
-                Data.id,
+                Data.id.label("data_id"),
                 Data.chrom,
                 Data.start,
                 Data.end,
@@ -392,7 +406,12 @@ class ModificationService:
         if search_params.chrom_start is not None:
             query = query.where(Data.start >= search_params.chrom_start)
             if search_params.chrom_end is not None:
-                query = query.where(Data.end <= search_params.chrom_end)
+                # start < chrom_end follows from start < end <= chrom_end,
+                # but bounds the index range on (chrom, start, end)
+                query = query.where(
+                    Data.start < search_params.chrom_end,
+                    Data.end <= search_params.chrom_end,
+                )
         return query
 
     @staticmethod

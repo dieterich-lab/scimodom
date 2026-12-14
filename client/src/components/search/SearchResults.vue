@@ -116,7 +116,7 @@ function onOverlay(record: Modification) {
 <template>
   <DataTable
     :value="records"
-    dataKey="id"
+    dataKey="data_id"
     ref="dt"
     lazy
     :paginator="true"
@@ -242,6 +242,6 @@ function onOverlay(record: Modification) {
   <ModificationInfo
     v-model:visible="showDetails"
     :modification="selectedSite"
-    :key="selectedSite?.id"
+    :key="selectedSite?.data_id"
   />
 </template>

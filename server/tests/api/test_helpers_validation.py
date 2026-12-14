@@ -416,9 +416,19 @@ def test_get_optional_valid_coords_fail(
     assert returned_status == 400
 
 
-def test_get_valid_strand(app):
+@pytest.mark.parametrize("strand", ["%2B", "-", "."])
+def test_get_valid_strand(app, strand):
+    with app.test_request_context(f"/?strand={strand}"):
+        assert get_valid_strand() == Strand(strand.replace("%2B", "+"))
+
+
+def test_get_valid_strand_missing(app):
     with app.test_request_context("/"):
-        assert get_valid_strand() == Strand(".")
+        with pytest.raises(ClientResponseException) as exc:
+            get_valid_strand()
+    returned_message, returned_status = exc.value.response_tuple
+    assert returned_status == 400
+    assert returned_message["message"] == "Missing required parameter: 'strand'"
 
 
 @pytest.mark.parametrize(

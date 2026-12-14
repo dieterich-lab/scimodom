@@ -201,7 +201,7 @@ test('getModificationExportLink drops undefined/null, but keep falsy values', ()
 
 function makeModification(overrides: Partial<Modification> = {}): Modification {
   return {
-    id: 15,
+    data_id: 15,
     chrom: '1',
     start: 1,
     end: 2,

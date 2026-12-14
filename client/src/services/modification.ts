@@ -6,7 +6,7 @@ import { formatPrimvueSortMetas } from '@/utils/primevue'
 import type { SearchParameters } from '@/utils/search'
 
 interface Modification {
-  id: number
+  data_id: number
   chrom: string
   start: number
   end: number

@@ -28,7 +28,7 @@ watch(
       loading.value = true
       getSiteWiseInfo(m, dialogState)
         .then((x) => {
-          records.value = x.filter((r) => r.dataset_id != m.dataset_id && r.modification_id != m.id)
+          records.value = x.filter((r) => r.dataset_id != m.dataset_id && r.name == m.name)
         })
         .catch((e) => trashRequestErrors(e))
         .finally(() => {
