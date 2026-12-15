@@ -15,6 +15,8 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Modification site: records of other taxa and of the other strand are no longer reported :issue:`214`
 - Search by chromosome window: the start is bounded by the window end (same results, smaller index range) :issue:`214`
 - Modification site table: only records of other datasets with the same modification (name) are listed :issue:`214`
+- Annotation of organisms whose gene identifiers are imported by Ensembl (FlyBase, WormBase) :issue:`157`
+- Explicit assembly name ignored for assembly files other than chain files :issue:`157`
 
 **Changed**
 
@@ -23,10 +25,17 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Display of missing coverage and frequency for BED6
 - API: ``strand`` is required for ``/modifications/sites``, ``/sites/context`` and ``/sites/targets`` :issue:`214`
 - API: the record identifier in ``/modifications/records`` is ``data_id`` (was ``id``) :issue:`214`
+- Gene identifiers of an annotation are validated against known formats; the intergenic sentinel is read from the database :issue:`157`
+- Database sessions use REPEATABLE READ explicitly (MySQL/MariaDB) :issue:`157`
+- Chain files are stored with their target assembly, under ``chain/``; existing chain files must be moved once (see *Database*); a failed chain download no longer removes other assembly files :issue:`157`
+- Assemblies are no longer added on the fly by an import (upload, Compare): an unknown assembly is rejected, assemblies are added by administrators only :issue:`157`
+- Ensembl REST over https; release 116 (jun2026) is read from rest.ensembl.org, which has no archive host :issue:`157`
+- Ensembl 116 GTF files of non-vertebrates (fly, worm) are named after the Ensembl Genomes release (63) :issue:`157`
 
 **Added**
 
 - Validation of thick coordinates for import (not in DTOs or ORM models)
+- Tests on MariaDB (``-m mariadb``, deselected by default) :issue:`157`
 
 **Removed**
 

@@ -27,31 +27,12 @@ def client(mocker):
     return EnsemblAssemblyClient(
         MockWebService(
             url_to_result={
-                "http://jul2023.rest.ensembl.org/info/data": {"releases": [110]},
-                "http://jul2023.rest.ensembl.org/info/assembly/homo_sapiens": GENE_BUILD,
+                "https://jul2023.rest.ensembl.org/info/data": {"releases": [110]},
+                "https://jul2023.rest.ensembl.org/info/assembly/homo_sapiens": GENE_BUILD,
+                "https://rest.ensembl.org/info/data": {"releases": [116]},
             }
         )
     )
-
-
-@pytest.mark.parametrize(
-    "gene_id, expected",
-    [
-        ("ENSG00000139618", "ENS"),
-        ("ENSG00000139618.5", "ENS"),
-        ("ENST00000380152", "ENS"),
-        ("ENSMUSG00000017167", "ENSMUS"),
-        ("ENSDARG00000000001", "ENSDAR"),
-    ],
-)
-def test_get_ensembl_prefix(gene_id, expected):
-    assert EnsemblAssemblyClient.get_ensembl_prefix(gene_id) == expected
-
-
-@pytest.mark.parametrize("gene_id", ["", "foo", "ENSG1", "ENSG00000139618x"])
-def test_get_ensembl_prefix_fail(gene_id):
-    with pytest.raises(ValueError, match="Not an Ensembl stable identifier"):
-        EnsemblAssemblyClient.get_ensembl_prefix(gene_id)
 
 
 def test_organism_url_name():
@@ -63,6 +44,8 @@ def test_organism_url_name():
 def test_rest(client):
     assert client.get_data_release("jul2023") == {"releases": [110]}
     assert client.get_gene_build("Homo sapiens", "jul2023") == GENE_BUILD
+    # 116 has no archive REST host
+    assert client.get_data_release("jun2026") == {"releases": [116]}
 
 
 def test_gene_build_parsing():

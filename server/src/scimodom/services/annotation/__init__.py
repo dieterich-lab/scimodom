@@ -15,6 +15,7 @@ from scimodom.database.models import (
 )
 from scimodom.services.annotation.ensembl import (
     EnsemblAnnotationService,
+    IntergenicIdError,
 )
 from scimodom.services.annotation.generic import (
     AnnotationNotFoundError,
@@ -33,7 +34,7 @@ from scimodom.utils.specs.enums import AnnotationSource
 logger = logging.getLogger(__name__)
 
 
-__all__ = ["AnnotationNotFoundError"]
+__all__ = ["AnnotationNotFoundError", "IntergenicIdError"]
 
 # TODO MS14
 # defined independently from scalars(select(RNAType)).all()

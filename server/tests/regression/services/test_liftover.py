@@ -53,8 +53,15 @@ def _get_assembly_service(Session, tmp_path):
 
 @pytest.fixture
 def test_data(tmp_path):
-    # add required assembly files
-    d = tmp_path / "t_data" / FileService.ASSEMBLY_DEST / "Homo_sapiens" / "GRCh37"
+    # chain files are stored with their target assembly
+    d = (
+        tmp_path
+        / "t_data"
+        / FileService.ASSEMBLY_DEST
+        / "Homo_sapiens"
+        / "GRCh38"
+        / FileService.CHAIN_DEST
+    )
     d.mkdir(parents=True, exist_ok=True)
     return d
 

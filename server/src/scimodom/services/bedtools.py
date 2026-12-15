@@ -9,7 +9,6 @@ from pybedtools import BedTool, create_interval_from_list
 
 from scimodom.config import get_config
 from scimodom.database.models import Data
-from scimodom.services.ensembl import EnsemblAssemblyClient
 from scimodom.utils.dtos.bedtools import (
     Bed6Record,
     EufRecord,
@@ -21,6 +20,7 @@ from scimodom.utils.dtos.bedtools import (
     ComparisonRecord,
 )
 from scimodom.utils.specs.enums import Strand
+from scimodom.utils.specs.geneids import GeneIdChecker
 
 logger = logging.getLogger(__name__)
 
@@ -58,11 +58,19 @@ class BedToolsService:
 
     @staticmethod
     def get_ensembl_annotation_records(
-        annotation_file: Path, annotation_id: int, intergenic_feature: str
+        annotation_file: Path,
+        annotation_id: int,
+        intergenic_feature: str,
+        intergenic_id: str | None = None,
     ) -> Iterable[GenomicAnnotationRecord]:
         """Create records for GenomicAnnotation from
         annotation file. Columns order is
         (gene_id, annotation_id, gene_name, gene_biotype).
+
+        All gene identifiers must share one format and prefix
+        (cf. utils.specs.geneids); they are checked before any
+        record is returned. The last record is the intergenic
+        sentinel.
 
         :param annotation_file: Path to annotation file.
         The format is implicitely assumed to be GTF.
@@ -74,6 +82,12 @@ class BedToolsService:
         specifications, as it must match that used
         when creating annotation for data records.
         :type intergenic_feature: str
+        :param intergenic_id: Identifier of the intergenic sentinel
+        to reuse, e.g. that of the previous annotation of the same
+        organism. If None, it is derived from the gene identifiers.
+        :type intergenic_id: str | None
+        :raises GeneIdFormatError: If gene identifiers do not share
+        one known format and prefix
         :returns: Annotation records as tuple of columns
         :rtype: Iterable[GenomicAnnotationRecord]
         """
@@ -81,16 +95,19 @@ class BedToolsService:
 
         bedtool = pybedtools.BedTool(annotation_file.as_posix()).sort()
         stream = bedtool.filter(lambda f: f.fields[2] == "gene").each(_get_gtf_attrs)
-        prefix = None
-        for s in stream:
-            yield GenomicAnnotationRecord(
+        records = [
+            GenomicAnnotationRecord(
                 id=s[6], annotation_id=annotation_id, name=s[3], biotype=s[7]
             )
-            if prefix is None:
-                # get a "dummy" record for intergenic annotation
-                prefix = EnsemblAssemblyClient.get_ensembl_prefix(s[6])
+            for s in stream
+        ]
+        checker = GeneIdChecker()
+        checker.check_all(record.id for record in records)
+        derived_id = checker.get_intergenic_id(intergenic_feature)
+        yield from records
         yield GenomicAnnotationRecord(
-            id=f"{prefix}{intergenic_feature}", annotation_id=annotation_id
+            id=derived_id if intergenic_id is None else intergenic_id,
+            annotation_id=annotation_id,
         )
 
     @staticmethod
@@ -217,6 +234,7 @@ class BedToolsService:
         annotation_path: Path,
         features: dict[str, str],
         records: Iterable[Data],
+        intergenic_id: str,
     ) -> Iterable[DataAnnotationRecord]:
         """Annotate data records, i.e. create
         records for DataAnnotation. Columns
@@ -231,6 +249,9 @@ class BedToolsService:
         :param features: Genomic features for which
         annotation must be created.
         :type features: dict of {str: str}
+        :param intergenic_id: Identifier of the intergenic sentinel of
+        the annotation, as stored in GenomicAnnotation
+        :type intergenic_id: str
         :returns: Records for DataAnnotation
         :rtype: Iterable[ModificationRecord]
         """
@@ -242,21 +263,14 @@ class BedToolsService:
                 "in definition. Aborting transaction!"
             )
         intergenic_feature = features.pop("intergenic")
-        prefix = None
         for feature, pretty_feature in features.items():
             file_name = Path(annotation_path, f"{feature}.bed").as_posix()
             feature_bedtool = pybedtools.BedTool(file_name)
-            if prefix is None:
-                # any feature_bedtool, exc. intergenic has a gene_id at fields 6...
-                prefix = EnsemblAssemblyClient.get_ensembl_prefix(
-                    feature_bedtool[0].fields[6].split(",")[0]
-                )
             for item in self._intersect_for_annotation(
                 bedtool_records, feature_bedtool, pretty_feature
             ):
                 yield item
 
-        gene_id = f"{prefix}{intergenic_feature}"
         file_name = Path(annotation_path, "intergenic.bed").as_posix()
         feature_bedtool = pybedtools.BedTool(file_name)
         stream = bedtool_records.intersect(
@@ -264,7 +278,7 @@ class BedToolsService:
         )
         for s in stream:
             yield DataAnnotationRecord(
-                gene_id=gene_id, data_id=s[6], feature=intergenic_feature
+                gene_id=intergenic_id, data_id=s[6], feature=intergenic_feature
             )
 
     def ensembl_to_bed_features(

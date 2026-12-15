@@ -70,9 +70,18 @@ class Ensembl(Enum):
     """
 
     FTP = "https://ftp.ensembl.org/pub"
-    # the unarchived hosts are http://rest.ensembl.org and
-    # https://www.ensembl.org
-    REST = "http://{archive}.rest.ensembl.org".format
+    # REST and browser hosts are archives, e.g. jul2023, each serving
+    # one release. The REST API of the last legacy release (116) has no
+    # archive host: it is served, frozen, at rest.ensembl.org. The
+    # browser host of that release is the archive jun2026, while
+    # www.ensembl.org is the new platform.
+    REST = "https://{archive}.rest.ensembl.org".format
+    REST_FROZEN = "https://rest.ensembl.org"
+    REST_FROZEN_ARCHIVE = "jun2026"
+    # Ensembl Genomes (non-vertebrates) release = Ensembl release - 53,
+    # e.g. 63 for 116: the 116 GTF files of non-vertebrates (fly, worm)
+    # are named after it
+    EG_RELEASE_OFFSET = 53
     ARCHIVE = "https://{archive}.archive.ensembl.org".format
     DATA = "info/data"
     ASM = "info/assembly"

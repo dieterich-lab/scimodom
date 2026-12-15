@@ -22,7 +22,6 @@ from scimodom.database.models import (
 )
 from scimodom.services.annotation import get_annotation_service, AnnotationService
 from scimodom.services.assembly import (
-    AssemblyNotFoundError,
     get_assembly_service,
     AssemblyService,
 )
@@ -164,15 +163,15 @@ class ValidatorService:
         to the database is not intended. This is used
         e.g. to import data for the Comparison View.
 
-        Assemblies are added on the fly, in the unlikely
-        case that one is missing. This should not happen
-        in general, and in particular this should not happen
-        for the current assembly.
+        The assembly of the file header must exist: assemblies
+        are added by administrators (flask assembly add), never
+        as a side effect of an import.
 
         :param importer: BED importer
         :type importer: EufImporter
         :param taxa_id: Taxonomy ID
         :type taxa_id: int
+        :raises DatasetImportError: If the assembly does not exist
         """
         self._sanitize_header(importer)
         self._sanitize_taxa_id(taxa_id)
@@ -181,14 +180,10 @@ class ValidatorService:
             assembly = self._assembly_service.get_by_taxa_and_name(
                 taxa_id, assembly_name
             )
-        except NoResultFound:
-            try:
-                self._assembly_service.add_assembly(taxa_id, assembly_name)
-                assembly = self._assembly_service.get_by_taxa_and_name(
-                    taxa_id, assembly_name
-                )
-            except AssemblyNotFoundError as exc:
-                raise DatasetImportError(exc)
+        except NoResultFound as exc:
+            raise DatasetImportError(
+                f"Unknown assembly '{assembly_name}' for organism '{taxa_id}'."
+            ) from exc
         kwargs = {**kwargs, "taxa_id": taxa_id, "assembly_id": assembly.id}
         self._ro_context = _ReadOnlyImportContext(**kwargs)
         self._sanitize_read_only_import_context()

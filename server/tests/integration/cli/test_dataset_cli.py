@@ -296,8 +296,10 @@ def genomic_annotation(Session):
         name="GENE3",
         biotype="unprocessed_pseudogene",
     )
+    # intergenic sentinel, created with every Ensembl annotation
+    annotation4 = GenomicAnnotation(id="ENSIntergenic", annotation_id=1)
     session = Session()
-    session.add_all([annotation1, annotation2, annotation3])
+    session.add_all([annotation1, annotation2, annotation3, annotation4])
     session.commit()
 
 

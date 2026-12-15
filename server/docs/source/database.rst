@@ -148,7 +148,26 @@ How does it work?
 
 * When a new project is added, assembly information is required. If the assembly is already available, nothing is done. If not, a new
   assembly is added. This has no effect on the database ``assembly_version``, but merely downloads chain files allowing to lift over
-  data to the current ``assembly_version``.
+  data to the current ``assembly_version``. Chain files are stored with their target assembly, under ``chain/``, *e.g.*
+  ``assembly/Homo_sapiens/GRCh38/chain/GRCh37_to_GRCh38.chain.gz``. If a download fails, only the file being created is removed.
+  Chain files at their former location, with their source assembly (*e.g.* ``assembly/Homo_sapiens/GRCh37/GRCh37_to_GRCh38.chain.gz``),
+  are not used, and must be moved once, *e.g.* from the data directory:
+
+  .. code-block:: bash
+
+      cd assembly
+      for f in */*/*_to_*.chain.gz; do
+          organism="${f%%/*}"
+          name="${f##*/}"
+          target="${name#*_to_}"
+          target="${target%.chain.gz}"
+          mkdir -p "${organism}/${target}/chain"
+          mv -n "${f}" "${organism}/${target}/chain/${name}"
+      done
+      # left over: none expected
+      ls */*/*_to_*.chain.gz 2>/dev/null
+
+  Source assembly directories left empty can then be removed (``find . -mindepth 2 -maxdepth 2 -type d -empty -delete``).
 
 * During data upload, records from contigs/scaffolds are discarded (only records from chromosomes are kept). Dataset that are not matching
   the current database ``assembly_version`` are lifted over.
@@ -167,6 +186,9 @@ Available annotations are grouped into an ``annotation_version``, which defines 
 How does it work?
 
 * Upon creation of a new annotation, features (Exon, CDS, 3'UTR, 5'UTR, introns, and intergenic regions) are extracted and written to disk. The ``genomic_annotation`` table is updated.
+  All gene identifiers must share one known format and prefix (Ensembl, or FlyBase and WormBase as imported by Ensembl, cf. ``scimodom.utils.specs.geneids``), otherwise the annotation is not created.
+  Intergenic regions are recorded under one *sentinel* gene per annotation, named after that prefix *e.g.* ``ENSIntergenic``, ``ENSMUSIntergenic``, ``FBgIntergenic``.
+  Data records are annotated with the sentinel stored in ``genomic_annotation``, it is not derived again.
 
 * During data upload, records are annotated *on the fly* to ``data_annotation``. A given modification can thus be annotated *e.g.* as Exon,
   3'UTR, and CDS, possibly with different ``gene_name`` or ``gene_id``, resulting in more than one entry in ``data_annotation``.

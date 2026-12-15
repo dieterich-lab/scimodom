@@ -119,5 +119,6 @@ log_cli = true
 log_cli_level = "INFO"
 markers = [
     "network: tests that need network access (e.g. Ensembl), run with -m network",
+    "mariadb: tests that need a MariaDB server (SCIMODOM_TEST_MARIADB_URI, an empty database), run with -m mariadb",
 ]
-addopts = "--basetemp /tmp/pytest-of-scimodom -m \"not network\""
+addopts = "--basetemp /tmp/pytest-of-scimodom -m \"not network and not mariadb\""

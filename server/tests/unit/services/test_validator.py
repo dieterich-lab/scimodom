@@ -15,7 +15,6 @@ from scimodom.database.models import (
     ProjectSelection,
     Selection,
 )
-from scimodom.services.assembly import AssemblyNotFoundError
 from scimodom.services.validator import (
     _DatasetImportContext,
     _ReadOnlyImportContext,
@@ -68,12 +67,10 @@ class MockAssemblyService:
         is_current: bool,
         assemblies_by_id: dict[int, Assembly],
         assemblies_by_name: dict[int, dict[str, Assembly]],
-        allowed_assemblies: dict[int, list[str]] | None,
     ):
         self._is_current = is_current
         self._assemblies_by_id = assemblies_by_id
         self._assemblies_by_name = assemblies_by_name
-        self._allowed_assemblies = allowed_assemblies
 
     def get_by_id(self, assembly_id: int) -> Assembly:
         try:
@@ -86,28 +83,6 @@ class MockAssemblyService:
             return self._assemblies_by_name[taxa_id][assembly_name]
         except KeyError:
             raise NoResultFound
-
-    def add_assembly(self, taxa_id: int, assembly_name: str) -> None:
-        try:
-            self.get_by_taxa_and_name(taxa_id, assembly_name)
-        except NoResultFound:
-            if self._allowed_assemblies is None:
-                raise Exception
-            else:
-                if assembly_name in self._allowed_assemblies[taxa_id]:
-                    assembly = Assembly(
-                        id=4,
-                        name=assembly_name,
-                        taxa_id=taxa_id,
-                        version="NFrsaxAU9UjS",
-                    )
-                    self._assemblies_by_id.update({4: assembly})
-                    self._assemblies_by_name[assembly.taxa_id].update(
-                        {assembly.name: assembly}
-                    )
-                    return
-                else:
-                    raise AssemblyNotFoundError
 
     def is_current_assembly(self, assembly: Assembly) -> bool:  # noqa
         return self._is_current
@@ -163,7 +138,6 @@ def _get_validator_service(
     session,
     is_current_assembly=True,
     assemblies_by_id=None,
-    allowed_assemblies=None,
     check_source_result=True,
 ):
     if assemblies_by_id is None:
@@ -201,7 +175,6 @@ def _get_validator_service(
             is_current=is_current_assembly,
             assemblies_by_id=assemblies_by_id,
             assemblies_by_name=assemblies_by_name,
-            allowed_assemblies=allowed_assemblies,
         ),
         annotation_service=MockAnnotationService(
             check_source_result=check_source_result
@@ -227,30 +200,15 @@ def test_read_only_import_context(Session, setup):  # noqa
     )
 
 
-def test_read_only_import_context_add_assembly(Session, setup):
+def test_read_only_import_context_unknown_assembly(Session, setup):
+    # NCBI36 is a valid Ensembl assembly, but it was not added: it is
+    # not added on the fly, the import fails
     euf_file = GOOD_EUF_FILE.replace(r"#assembly=GRCh38", r"#assembly=NCBI36")
     importer = EufImporter(stream=StringIO(euf_file), source="test")
-    service = _get_validator_service(
-        Session(), allowed_assemblies={9606: ["GRCh37", "GRCh38", "NCBI36"]}
-    )
-    service.create_read_only_import_context(importer=importer, taxa_id=9606)
-    assert service.get_read_only_context() == _ReadOnlyImportContext(
-        taxa_id=9606,
-        assembly_id=4,
-        is_liftover=False,
-        chromosomes={"1": 1000},
-        modification_names={"a": {"short_name": "m6A", "id": hash("m6A")}},
-    )
-
-
-def test_read_only_import_context_invalid_assembly(Session, setup):
-    euf_file = GOOD_EUF_FILE.replace(r"#assembly=GRCh38", r"#assembly=NCBI36")
-    importer = EufImporter(stream=StringIO(euf_file), source="test")
-    service = _get_validator_service(
-        Session(), allowed_assemblies={9606: ["GRCh37", "GRCh38"]}
-    )
-    with pytest.raises(DatasetImportError):
+    service = _get_validator_service(Session())
+    with pytest.raises(DatasetImportError) as exc:
         service.create_read_only_import_context(importer=importer, taxa_id=9606)
+    assert str(exc.value) == "Unknown assembly 'NCBI36' for organism '9606'."
 
 
 def test_create_import_context(Session, input_ctx):
