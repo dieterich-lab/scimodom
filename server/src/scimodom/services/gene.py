@@ -46,11 +46,12 @@ class GeneService:
                 Dataset.id == DatasetModificationAssociation.dataset_id,
                 Dataset.organism_id == Selection.organism_id,
                 Dataset.technology_id == Selection.technology_id,
+                Dataset.assembly_id == Selection.assembly_id,
             )
             .filter(Data.dataset_id == Dataset.id)
             .filter(Data.modification_id == Selection.modification_id)
             .filter(DataAnnotation.data_id == Data.id)
-            .filter(GenomicAnnotation.id == DataAnnotation.gene_id)
+            .filter(GenomicAnnotation.id == DataAnnotation.genomic_annotation_id)
         ).distinct()
         genes = list(
             filter(

@@ -93,6 +93,15 @@ class MockAssemblyService:
     def get_name_for_version(self, taxa_id: int) -> str:  # noqa
         return "GRCh38"
 
+    def get_current(self, taxa_id: int) -> Assembly:
+        # the assembly of the taxon with the current version
+        (assembly,) = [
+            assembly
+            for assembly in self._assemblies_by_name[taxa_id].values()
+            if assembly.version == "GcatSmFcytpU"
+        ]
+        return assembly
+
     def create_lifted_file(
         self,
         assembly: Assembly,
@@ -231,6 +240,7 @@ def test_create_import_context(Session, input_ctx):
         is_liftover=False,
         chromosomes={"1": 1000},
         modification_names={"a": {"short_name": "m6A", "id": 1}},
+        data_assembly_id=1,
     )
     assert service.get_validated_header() == {
         "file_format": "bedRModv2",
@@ -487,6 +497,18 @@ def test_validate_records(regexp, replacement, Session, input_ctx):
         )
 
 
+def test_create_import_context_data_assembly(Session, input_ctx):
+    # records submitted on GRCh37 are lifted over and stored on GRCh38
+    euf_file = GOOD_EUF_FILE.replace(r"#assembly=GRCh38", r"#assembly=GRCh37")
+    importer = EufImporter(stream=StringIO(euf_file), source="test")
+    service = _get_validator_service(Session(), is_current_assembly=False)
+    service.create_import_context(importer=importer, **{**input_ctx, "assembly_id": 3})
+    context = service.get_import_context()
+    assert context.is_liftover is True
+    assert context.assembly_id == 3
+    assert context.data_assembly_id == 1
+
+
 def test_validate_lifted_records(Session, input_ctx, caplog):
     # thick values are overwritten by ValidatorService._do_lift_over
     importer = EufImporter(stream=StringIO(GOOD_EUF_FILE), source="test")
@@ -688,6 +710,7 @@ def _add_dataset(Session, project_id, modifications, eufid=UPDATE_EUFID, **kwarg
         "title": "dataset title",
         "organism_id": 1,
         "technology_id": 1,
+        "assembly_id": 1,
         "date_added": datetime(2024, 10, 21, 8, 10, 27),
         "modification_type": "RNA",
         "sequencing_platform": "Sequencing platform",

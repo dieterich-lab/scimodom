@@ -20,6 +20,7 @@ from scimodom.services.annotation.ensembl import (
 from scimodom.services.annotation.generic import (
     AnnotationNotFoundError,
     GenericAnnotationService,
+    UnknownGeneIdError,
 )
 from scimodom.services.annotation.gtrnadb import GtRNAdbAnnotationService
 from scimodom.services.bedtools import get_bedtools_service
@@ -34,7 +35,7 @@ from scimodom.utils.specs.enums import AnnotationSource
 logger = logging.getLogger(__name__)
 
 
-__all__ = ["AnnotationNotFoundError", "IntergenicIdError"]
+__all__ = ["AnnotationNotFoundError", "IntergenicIdError", "UnknownGeneIdError"]
 
 # TODO MS14
 # defined independently from scalars(select(RNAType)).all()

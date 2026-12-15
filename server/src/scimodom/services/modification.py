@@ -329,7 +329,9 @@ class ModificationService:
                 data_annotation_on, DataAnnotation.feature.in_(features)
             )
 
-        genomic_annotation_on = GenomicAnnotation.id == DataAnnotation.gene_id
+        genomic_annotation_on = (
+            GenomicAnnotation.id == DataAnnotation.genomic_annotation_id
+        )
         genomic_annotation_isouter = True
         if gene_name or biotypes or features:
             # match semi-join in `_apply_gene_filters`
@@ -366,16 +368,18 @@ class ModificationService:
                 Data.dataset_id,
                 func.group_concat(DataAnnotation.feature.distinct()).label("feature"),
                 func.group_concat(
-                    GenomicAnnotation.id.distinct().op("ORDER BY")(GenomicAnnotation.id)
+                    GenomicAnnotation.gene_id.distinct().op("ORDER BY")(
+                        GenomicAnnotation.gene_id
+                    )
                 ).label("gene_id"),
                 func.group_concat(
                     GenomicAnnotation.name.distinct().op("ORDER BY")(
-                        GenomicAnnotation.id
+                        GenomicAnnotation.gene_id
                     )
                 ).label("gene_name"),
                 func.group_concat(
                     GenomicAnnotation.biotype.distinct().op("ORDER BY")(
-                        GenomicAnnotation.id
+                        GenomicAnnotation.gene_id
                     )
                 ).label("gene_biotype"),
                 DetectionTechnology.tech,

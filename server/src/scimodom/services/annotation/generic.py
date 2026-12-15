@@ -2,19 +2,22 @@
 
 import logging
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, ClassVar
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.elements import ColumnElement
 
+from scimodom.database.buffer import InsertBuffer
 from scimodom.database.models import (
     Annotation,
     AnnotationRelease,
-    AnnotationVersion,
     Assembly,
+    AssemblyVersion,
+    CurrentAnnotation,
+    DataAnnotation,
     GenomicAnnotation,
     Taxa,
 )
@@ -30,6 +33,10 @@ logger = logging.getLogger(__name__)
 
 class AnnotationNotFoundError(Exception):
     """Exception handling for a non-existing Annotation."""
+
+
+class UnknownGeneIdError(Exception):
+    """Data records annotated with genes that are not in the annotation."""
 
 
 class GenericAnnotationService(ABC):
@@ -63,24 +70,22 @@ class GenericAnnotationService(ABC):
         self._gene_service = gene_service
         self._file_service = file_service
 
-    @property
-    def _version(self) -> str:
-        """Current annotation version.
+    @staticmethod
+    def _select_current_annotations() -> Select:
+        """Select current annotations.
 
-        This is read from the database on each access (not cached).
+        An annotation is current if an assembly points to it
+        (CurrentAnnotation). Until assemblies are no longer versioned,
+        only the current assembly of a taxon is considered.
+
+        :return: Query of Annotation, with Assembly joined
         """
-        return self._session.execute(
-            select(AnnotationVersion.version_num),
-        ).scalar_one()
-
-    @property
-    def _is_current(self) -> ColumnElement[bool]:
-        """Filter query for the current version.
-
-        :return: column-oriented SQL expression, True if
-        the annotation version is the current, False otherwise
-        """
-        return Annotation.version == self._version
+        return (
+            select(Annotation)
+            .join(CurrentAnnotation, CurrentAnnotation.annotation_id == Annotation.id)
+            .join(Assembly, Annotation.inst_assembly)
+            .join(AssemblyVersion, Assembly.version == AssemblyVersion.version_num)
+        )
 
     @abstractmethod
     def _annotate_data_in_database(self, taxa_id: int, dataset_id: str):
@@ -100,10 +105,7 @@ class GenericAnnotationService(ABC):
         """
         try:
             return self._session.execute(
-                select(Annotation)
-                .join(Assembly, Annotation.inst_assembly)
-                .where(
-                    self._is_current,
+                self._select_current_annotations().where(
                     Assembly.taxa_id == taxa_id,
                     Annotation.source == source,
                 )
@@ -127,14 +129,11 @@ class GenericAnnotationService(ABC):
         :return: JSON array with extended annotations
         """
         query = (
-            select(Annotation, AnnotationRelease, Assembly, Taxa)
-            .join(Assembly, Annotation.inst_assembly)
+            self._select_current_annotations()
+            .add_columns(AnnotationRelease, Assembly, Taxa)
             .join(Taxa, Assembly.inst_taxa)
             .join(AnnotationRelease, Annotation.inst_release)
-            .where(
-                self._is_current,
-                Annotation.source == self.ANNOTATION_SOURCE,
-            )
+            .where(Annotation.source == self.ANNOTATION_SOURCE)
         )
         if taxa_id is not None:
             query = query.where(Assembly.taxa_id == taxa_id)
@@ -182,6 +181,56 @@ class GenericAnnotationService(ABC):
         self._annotate_data_in_database(taxa_id, dataset_id)
         for selection_id in selection_ids:
             self._gene_service.update_gene_cache(selection_id)
+
+    def _get_gene_ids(self, annotation: Annotation) -> dict[str, int]:
+        """Map the gene identifiers of an annotation to their key.
+
+        :param annotation: Annotation instance
+        :return: GenomicAnnotation.id by GenomicAnnotation.gene_id
+        """
+        return {
+            gene_id: id_
+            for gene_id, id_ in self._session.execute(
+                select(GenomicAnnotation.gene_id, GenomicAnnotation.id).where(
+                    GenomicAnnotation.annotation_id == annotation.id
+                )
+            )
+        }
+
+    def _add_data_annotations(
+        self, annotation: Annotation, records: Iterable[Any]
+    ) -> None:
+        """Add DataAnnotation entries, given by gene identifier.
+
+        Every gene must be one of the annotation: records annotated
+        with others are not added, and an exception lists them. The
+        caller is responsible for the transaction.
+
+        :param annotation: Annotation the records were annotated with
+        :param records: Records with gene_id, data_id, and feature
+        :raise UnknownGeneIdError: If a gene is not in the annotation
+        """
+        gene_ids = self._get_gene_ids(annotation)
+        unknown: set[str] = set()
+        with InsertBuffer[DataAnnotation](self._session) as buffer:
+            for record in records:
+                genomic_annotation_id = gene_ids.get(record.gene_id)
+                if genomic_annotation_id is None:
+                    unknown.add(record.gene_id)
+                    continue
+                buffer.queue(
+                    DataAnnotation(
+                        data_id=record.data_id,
+                        genomic_annotation_id=genomic_annotation_id,
+                        feature=record.feature,
+                    )
+                )
+            if unknown:
+                listed = ", ".join(sorted(unknown)[:10])
+                more = f" (and {len(unknown) - 10} more)" if len(unknown) > 10 else ""
+                raise UnknownGeneIdError(
+                    f"Genes not in annotation '{annotation.id}': {listed}{more}."
+                )
 
     def _has_records(self, annotation: Annotation) -> bool:
         """Check if records exist for this annotation.

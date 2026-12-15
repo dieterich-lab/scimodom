@@ -104,37 +104,52 @@ RECORDS = [
 
 EXPECTED_GENOMIC_ANNOTATION_RECORDS = [
     GenomicAnnotationRecord(
-        id="ENSG00000000002", annotation_id=1, name="GENE2", biotype="lncRNA"
+        gene_id="ENSG00000000002", annotation_id=1, name="GENE2", biotype="lncRNA"
     ),
     GenomicAnnotationRecord(
-        id="ENSG00000000001", annotation_id=1, name="GENE1", biotype="protein_coding"
+        gene_id="ENSG00000000001",
+        annotation_id=1,
+        name="GENE1",
+        biotype="protein_coding",
     ),
     GenomicAnnotationRecord(
-        id="ENSG00000000007", annotation_id=1, name="GENE7", biotype="protein_coding"
+        gene_id="ENSG00000000007",
+        annotation_id=1,
+        name="GENE7",
+        biotype="protein_coding",
     ),
     GenomicAnnotationRecord(
-        id="ENSG00000000008",
+        gene_id="ENSG00000000008",
         annotation_id=1,
         name="GENE8",
         biotype="transcribed_processed_pseudogene",
     ),
     GenomicAnnotationRecord(
-        id="ENSG00000000004", annotation_id=1, name="GENE4", biotype="protein_coding"
+        gene_id="ENSG00000000004",
+        annotation_id=1,
+        name="GENE4",
+        biotype="protein_coding",
     ),
     GenomicAnnotationRecord(
-        id="ENSG00000000003",
+        gene_id="ENSG00000000003",
         annotation_id=1,
         name="ENSG00000000003",
         biotype="protein_coding",
     ),
     GenomicAnnotationRecord(
-        id="ENSG00000000005", annotation_id=1, name="GENE5", biotype="protein_coding"
+        gene_id="ENSG00000000005",
+        annotation_id=1,
+        name="GENE5",
+        biotype="protein_coding",
     ),
     GenomicAnnotationRecord(
-        id="ENSG00000000006", annotation_id=1, name="GENE6", biotype="protein_coding"
+        gene_id="ENSG00000000006",
+        annotation_id=1,
+        name="GENE6",
+        biotype="protein_coding",
     ),
     GenomicAnnotationRecord(
-        id="ENSIntergenic", annotation_id=1, name=None, biotype=None
+        gene_id="ENSIntergenic", annotation_id=1, name=None, biotype=None
     ),
 ]
 
@@ -192,7 +207,7 @@ def test_get_ensembl_annotation_records_reuses_intergenic_id(datafiles, tmp_path
     )
     assert records[:-1] == EXPECTED_GENOMIC_ANNOTATION_RECORDS[:-1]
     assert records[-1] == GenomicAnnotationRecord(
-        id="KEPTIntergenic", annotation_id=1, name=None, biotype=None
+        gene_id="KEPTIntergenic", annotation_id=1, name=None, biotype=None
     )
 
 
@@ -223,7 +238,7 @@ def test_get_ensembl_annotation_records_imported_ids(gene_ids, intergenic_id, tm
             gtf, 1, FEATURES["extended"]["intergenic"]
         )
     )
-    assert [r.id for r in records] == gene_ids + [intergenic_id]
+    assert [r.gene_id for r in records] == gene_ids + [intergenic_id]
 
 
 def test_get_ensembl_annotation_records_mixed_ids(tmp_path):

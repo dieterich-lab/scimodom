@@ -13,7 +13,7 @@ const mockedGet = vi.mocked(HTTP.get)
 const HUMAN: Annotation = {
   id: 1,
   source: 'ensembl',
-  release: 110,
+  release: '110',
   archive: 'jul2023',
   browse_url: 'https://jul2023.archive.ensembl.org/Homo_sapiens',
   assembly_id: 1,
@@ -26,7 +26,7 @@ const HUMAN_TRNA: Annotation = {
   ...HUMAN,
   id: 2,
   source: 'gtrnadb',
-  release: 19,
+  release: '19',
   archive: null,
   browse_url: null
 }
@@ -88,7 +88,7 @@ test('getEnsemblBrowseUrl follows the installed release', async () => {
     data: [
       {
         ...HUMAN,
-        release: 112,
+        release: '112',
         archive: 'may2024',
         browse_url: 'https://may2024.archive.ensembl.org/Homo_sapiens'
       }

@@ -130,7 +130,9 @@ def test_intersect_record():
 )
 def test_genomic_annotation_record(string, idx):
     with pytest.raises(ValidationError):
-        GenomicAnnotationRecord(id=string, annotation_id=idx, name=string, biotype=None)
+        GenomicAnnotationRecord(
+            gene_id=string, annotation_id=idx, name=string, biotype=None
+        )
 
 
 @pytest.mark.parametrize(

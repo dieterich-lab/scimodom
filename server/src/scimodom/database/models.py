@@ -235,6 +235,10 @@ class Selection(Base):
         ForeignKey("technology.id"),
         index=True,
     )
+    assembly_id: Mapped[int] = mapped_column(
+        ForeignKey("assembly.id"),
+        index=True,
+    )  # the assembly of the records, cf. Dataset.assembly_id
 
     __table_args__ = (
         Index(
@@ -242,6 +246,7 @@ class Selection(Base):
             "modification_id",
             "organism_id",
             "technology_id",
+            "assembly_id",
             unique=True,
         ),
     )
@@ -305,29 +310,34 @@ class Annotation(Base):
     __tablename__ = "annotation"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    release: Mapped[int] = mapped_column(nullable=False)
+    release: Mapped[str] = mapped_column(String(32), nullable=False)
     assembly_id: Mapped[int] = mapped_column(
         ForeignKey("assembly.id"),
         index=True,
     )
     source: Mapped[str] = mapped_column(String(128), nullable=False)
-    version: Mapped[str] = mapped_column(
-        String(12), nullable=False
-    )  # current is annotation_version.version_num
 
     __table_args__ = (
         UniqueConstraint(
             assembly_id,
             source,
-            version,
-            name="uq_annotation_asv",
+            release,
+            name="uq_annotation_asr",
+        ),
+        # redundant as a rule (id is unique), required as the target of
+        # the composite foreign key of current_annotation, which must
+        # point to an annotation of its own assembly and source
+        UniqueConstraint(
+            "id",
+            assembly_id,
+            source,
+            name="uq_annotation_ias",
         ),
         ForeignKeyConstraint(
             ["source", "release"],
             ["annotation_release.source", "annotation_release.release"],
             name="fk_annotation_annotation_release",
         ),
-        CheckConstraint("LENGTH(version) = 12", name="version"),
     )
 
     inst_assembly: Mapped["Assembly"] = relationship(
@@ -345,23 +355,34 @@ class AnnotationRelease(Base):
     __tablename__ = "annotation_release"
 
     source: Mapped[str] = mapped_column(String(128), primary_key=True)
-    release: Mapped[int] = mapped_column(primary_key=True)
+    release: Mapped[str] = mapped_column(String(32), primary_key=True)
     archive: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
-class AnnotationVersion(Base):
-    """Annotation version."""
+class CurrentAnnotation(Base):
+    """Current annotation of an assembly, by source.
 
-    __tablename__ = "annotation_version"
+    The annotation must be one of this assembly and source, which the
+    composite foreign key enforces.
+    """
 
-    version_num: Mapped[str] = mapped_column(String(12), primary_key=True)
+    __tablename__ = "current_annotation"
+
+    assembly_id: Mapped[int] = mapped_column(
+        ForeignKey("assembly.id"), primary_key=True
+    )
+    source: Mapped[str] = mapped_column(String(128), primary_key=True)
+    annotation_id: Mapped[int] = mapped_column(nullable=False, index=True)
 
     __table_args__ = (
-        CheckConstraint(
-            "LENGTH(version_num) = 12",
-            name="version",
+        ForeignKeyConstraint(
+            ["annotation_id", "assembly_id", "source"],
+            ["annotation.id", "annotation.assembly_id", "annotation.source"],
+            name="fk_current_annotation_annotation",
         ),
     )
+
+    inst_annotation: Mapped["Annotation"] = relationship(viewonly=True)
 
 
 class GenomicAnnotation(Base):
@@ -369,13 +390,12 @@ class GenomicAnnotation(Base):
 
     __tablename__ = "genomic_annotation"
 
-    id: Mapped[str] = mapped_column(
-        String(128), primary_key=True, autoincrement=False
-    )  # Ensembl ID or ...
-    annotation_id: Mapped[int] = mapped_column(
-        ForeignKey("annotation.id"),
-        index=True,
-    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    gene_id: Mapped[str] = mapped_column(
+        String(128), nullable=False
+    )  # Ensembl ID or ..., unique within an annotation
+    # no index of its own: the indexes below start with annotation_id
+    annotation_id: Mapped[int] = mapped_column(ForeignKey("annotation.id"))
     name: Mapped[str] = mapped_column(
         String(128), nullable=True
     )  # Ensembl gene name or ...
@@ -384,6 +404,7 @@ class GenomicAnnotation(Base):
     )  # Ensembl gene biotype or ...
 
     __table_args__ = (
+        UniqueConstraint(annotation_id, gene_id, name="uq_genomic_annotation_ag"),
         Index("idx_genomic", "annotation_id", "biotype", "name"),
         Index("idx_genomic_name", "annotation_id", "name"),
     )
@@ -526,6 +547,10 @@ class Dataset(Base):
         ForeignKey("organism.id"),
         index=True,
     )
+    assembly_id: Mapped[int] = mapped_column(
+        ForeignKey("assembly.id"),
+        index=True,
+    )  # the assembly of the records
     date_added: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     # bedRMod header
@@ -548,6 +573,7 @@ class Dataset(Base):
         back_populates="datasets"
     )
     inst_organism: Mapped["Organism"] = relationship(back_populates="datasets")
+    inst_assembly: Mapped["Assembly"] = relationship(viewonly=True)
 
     associations: Mapped[list["DatasetModificationAssociation"]] = relationship(
         back_populates="inst_dataset"
@@ -652,7 +678,7 @@ class DataAnnotation(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     data_id: Mapped[int] = mapped_column(ForeignKey("data.id"), index=True)
-    gene_id: Mapped[str] = mapped_column(
+    genomic_annotation_id: Mapped[int] = mapped_column(
         ForeignKey("genomic_annotation.id"), index=True
     )
     feature: Mapped[str] = mapped_column(
@@ -661,7 +687,7 @@ class DataAnnotation(Base):
         index=True,
     )
 
-    __table_args__ = (UniqueConstraint(data_id, gene_id, feature),)
+    __table_args__ = (UniqueConstraint(data_id, genomic_annotation_id, feature),)
 
     inst_genomic: Mapped["GenomicAnnotation"] = relationship(
         back_populates="annotations"

@@ -119,7 +119,11 @@ class SelectionService:
             raise
 
     def get_or_create_selection(
-        self, modification_id: int, organism_id: int, technology_id: int
+        self,
+        modification_id: int,
+        organism_id: int,
+        technology_id: int,
+        assembly_id: int,
     ) -> int:
         """Get a selection ID, create the selection if it does not exist.
 
@@ -128,6 +132,7 @@ class SelectionService:
         :param modification_id: Modification ID
         :param organism_id: Organism ID
         :param technology_id: Technology ID
+        :param assembly_id: Assembly ID of the records
         :return: Selection ID
         """
         selection = self._session.execute(
@@ -135,6 +140,7 @@ class SelectionService:
                 modification_id=modification_id,
                 organism_id=organism_id,
                 technology_id=technology_id,
+                assembly_id=assembly_id,
             )
         ).scalar_one_or_none()
         if selection is None:
@@ -142,12 +148,13 @@ class SelectionService:
                 modification_id=modification_id,
                 organism_id=organism_id,
                 technology_id=technology_id,
+                assembly_id=assembly_id,
             )
             self._session.add(selection)
             self._session.flush()
             logger.info(
                 f"Flushed selection '{selection.id}' (m={modification_id}, "
-                f"o={organism_id}, t={technology_id})."
+                f"o={organism_id}, t={technology_id}, a={assembly_id})."
             )
         return selection.id
 
@@ -170,6 +177,7 @@ class SelectionService:
                     Selection.modification_id.in_(modification_ids),
                     Selection.organism_id == dataset.organism_id,
                     Selection.technology_id == dataset.technology_id,
+                    Selection.assembly_id == dataset.assembly_id,
                 )
             )
             .scalars()
@@ -189,6 +197,7 @@ class SelectionService:
                         Dataset.id == DatasetModificationAssociation.dataset_id,
                         Dataset.organism_id == Selection.organism_id,
                         Dataset.technology_id == Selection.technology_id,
+                        Dataset.assembly_id == Selection.assembly_id,
                     )
                 ).first()
                 is not None

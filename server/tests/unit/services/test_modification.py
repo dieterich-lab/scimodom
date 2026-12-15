@@ -8,7 +8,7 @@ from sqlalchemy import select, func, and_
 from scimodom.database.models import (
     Annotation,
     Assembly,
-    AnnotationVersion,
+    CurrentAnnotation,
     Data,
     DataAnnotation,
     Dataset,
@@ -174,20 +174,17 @@ RECORDS = [
 class MockAnnotationService:
     def __init__(self, session):
         self._session = session
-        self._version = self._session.execute(
-            select(AnnotationVersion.version_num)
-        ).scalar_one()
 
     def get_current(
         self, annotation_source: AnnotationSource, taxa_id: int
     ) -> Annotation:
         return self._session.execute(
             select(Annotation)
+            .join(CurrentAnnotation, CurrentAnnotation.annotation_id == Annotation.id)
             .join(Assembly, Annotation.inst_assembly)
             .where(
                 Assembly.taxa_id == taxa_id,
                 Annotation.source == annotation_source.value,
-                Annotation.version == self._version,
             )
         ).scalar_one()
 
@@ -209,7 +206,7 @@ def _mock_build_query(
             data_annotation_on, DataAnnotation.feature.in_(features)
         )
 
-    genomic_annotation_on = GenomicAnnotation.id == DataAnnotation.gene_id
+    genomic_annotation_on = GenomicAnnotation.id == DataAnnotation.genomic_annotation_id
     genomic_annotation_isouter = True
     if gene_name or biotypes or features:
         genomic_annotation_on = and_(
@@ -243,13 +240,13 @@ def _mock_build_query(
             Data.dataset_id,
             func.group_concat(DataAnnotation.feature.distinct()).label("feature"),
             func.group_concat(
-                GenomicAnnotation.id.distinct()  # .op("ORDER BY")(GenomicAnnotation.id)
+                GenomicAnnotation.gene_id.distinct()  # .op("ORDER BY")(GenomicAnnotation.gene_id)
             ).label("gene_id"),
             func.group_concat(
-                GenomicAnnotation.name.distinct()  # .op("ORDER BY")(GenomicAnnotation.id)
+                GenomicAnnotation.name.distinct()  # .op("ORDER BY")(GenomicAnnotation.gene_id)
             ).label("gene_name"),
             func.group_concat(
-                GenomicAnnotation.biotype.distinct()  # .op("ORDER BY")(GenomicAnnotation.id)
+                GenomicAnnotation.biotype.distinct()  # .op("ORDER BY")(GenomicAnnotation.gene_id)
             ).label("gene_biotype"),
             DetectionTechnology.tech,
             Organism.taxa_id,
@@ -307,6 +304,7 @@ def _add_mouse_dataset(session, n_sites):
             id="dataset00099",
             title="mouse",
             organism_id=organism.id,
+            assembly_id=2,
             technology_id=template.technology_id,
             modification_type=template.modification_type,
             basecalling=template.basecalling,

@@ -124,19 +124,25 @@ EXPECTED_CHARTS = {
 @pytest.fixture
 def genomic_annotation(Session):
     annotation1 = GenomicAnnotation(
-        id="ENSG00000000001", annotation_id=1, name="GENE1", biotype="protein_coding"
+        gene_id="ENSG00000000001",
+        annotation_id=1,
+        name="GENE1",
+        biotype="protein_coding",
     )
     annotation2 = GenomicAnnotation(
-        id="ENSG00000000002", annotation_id=1, name="GENE2", biotype="protein_coding"
+        gene_id="ENSG00000000002",
+        annotation_id=1,
+        name="GENE2",
+        biotype="protein_coding",
     )
     annotation3 = GenomicAnnotation(
-        id="ENSG00000000003",
+        gene_id="ENSG00000000003",
         annotation_id=1,
         name="GENE3",
         biotype="unprocessed_pseudogene",
     )
     # intergenic sentinel, created with every Ensembl annotation
-    annotation4 = GenomicAnnotation(id="ENSIntergenic", annotation_id=1)
+    annotation4 = GenomicAnnotation(gene_id="ENSIntergenic", annotation_id=1)
     session = Session()
     session.add_all([annotation1, annotation2, annotation3, annotation4])
     session.commit()
@@ -334,7 +340,7 @@ def test_import_data(
         assert records == set(EXPECTED_RECORDS)
         annotation_records = session.scalars(select(DataAnnotation)).all()
         annotated_records = set(
-            (r.data_id, r.gene_id, r.feature) for r in annotation_records
+            (r.data_id, r.inst_genomic.gene_id, r.feature) for r in annotation_records
         )
         assert annotated_records == set(EXPECTED_ANNOTATED_RECORDS)
         # tmp_path / FileService.GENE_CACHE_DEST / "1"

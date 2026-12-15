@@ -145,7 +145,7 @@ def test_add_project_selections_flush_only(Session, setup, project):  # noqa
 
 def test_get_or_create_selection_exists(Session, selection):  # noqa
     service = _get_selection_service(Session)
-    selection_id = service.get_or_create_selection(1, 1, 1)
+    selection_id = service.get_or_create_selection(1, 1, 1, 1)
     assert selection_id == 1
     assert service._session.scalar(select(func.count()).select_from(Selection)) == 5
 
@@ -155,16 +155,21 @@ def test_get_or_create_selection_creates(Session, selection):  # noqa
     session = service._session
     session.execute(delete(Selection))
     session.commit()
-    service.get_or_create_selection(2, 1, 1)
+    service.get_or_create_selection(2, 1, 1, 1)
     # flush only: caller commits
     session.rollback()
     assert session.scalar(select(func.count()).select_from(Selection)) == 0
-    selection_id = service.get_or_create_selection(2, 1, 1)
+    selection_id = service.get_or_create_selection(2, 1, 1, 1)
     session.commit()
     row = session.get_one(Selection, selection_id)
-    assert (row.modification_id, row.organism_id, row.technology_id) == (2, 1, 1)
+    assert (
+        row.modification_id,
+        row.organism_id,
+        row.technology_id,
+        row.assembly_id,
+    ) == (2, 1, 1, 1)
     # idempotent
-    assert service.get_or_create_selection(2, 1, 1) == selection_id
+    assert service.get_or_create_selection(2, 1, 1, 1) == selection_id
 
 
 def _key(row):
@@ -280,6 +285,7 @@ def test_delete_selections_by_dataset_cache_only(Session, project, dataset):
             id="dataset_idXX",
             title="Dataset title X",
             organism_id=1,
+            assembly_id=1,
             technology_id=1,
             modification_type="RNA",
             basecalling="",

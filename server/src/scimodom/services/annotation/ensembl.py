@@ -10,11 +10,7 @@ from requests.exceptions import HTTPError
 from sqlalchemy import select
 
 from scimodom.database.buffer import InsertBuffer
-from scimodom.database.models import (
-    Annotation,
-    DataAnnotation,
-    GenomicAnnotation,
-)
+from scimodom.database.models import Annotation, GenomicAnnotation
 from scimodom.services.annotation.generic import GenericAnnotationService
 from scimodom.services.ensembl import EnsemblAssemblyClient
 from scimodom.services.web import is_not_found
@@ -88,10 +84,10 @@ class EnsemblAnnotationService(GenericAnnotationService):
         intergenic_feature = self.FEATURES["extended"]["intergenic"]
         gene_ids = (
             self._session.execute(
-                select(GenomicAnnotation.id).where(
+                select(GenomicAnnotation.gene_id).where(
                     GenomicAnnotation.annotation_id == annotation.id,
                     GenomicAnnotation.name.is_(None),
-                    GenomicAnnotation.id.endswith(intergenic_feature),
+                    GenomicAnnotation.gene_id.endswith(intergenic_feature),
                 )
             )
             .scalars()
@@ -207,9 +203,7 @@ class EnsemblAnnotationService(GenericAnnotationService):
         annotated_records = self._bedtools_service.annotate_data_using_ensembl(
             release_path, features, records, self.get_intergenic_id(annotation)
         )
-        with InsertBuffer[DataAnnotation](self._session) as buffer:
-            for record in annotated_records:
-                buffer.queue(DataAnnotation(**record.model_dump()))
+        self._add_data_annotations(annotation, annotated_records)
 
     def _update_database(
         self,
@@ -234,9 +228,17 @@ class EnsemblAnnotationService(GenericAnnotationService):
         # named after the Ensembl release. TODO: AD HOC, cf. #149
         assembly = annotation.inst_assembly
         organism = assembly.inst_taxa.name
+        # the URL needs a number (Ensembl Genomes offset)
+        try:
+            ensembl_release = int(annotation.release)
+        except ValueError:
+            raise NotImplementedError(
+                f"Ensembl release '{annotation.release}' is not a number: "
+                "not supported yet."
+            ) from None
         releases = [
-            annotation.release,
-            annotation.release - Ensembl.EG_RELEASE_OFFSET.value,
+            ensembl_release,
+            ensembl_release - Ensembl.EG_RELEASE_OFFSET.value,
         ]
         file_names = []
         for release in releases:
@@ -254,7 +256,7 @@ class EnsemblAnnotationService(GenericAnnotationService):
         urls = [
             self._ensembl_client.get_annotation_file_url(
                 organism=organism,
-                release=annotation.release,
+                release=ensembl_release,
                 fmt=self.FMT,
                 file_name=filen,
             )

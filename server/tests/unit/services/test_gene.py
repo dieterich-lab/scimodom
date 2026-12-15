@@ -50,6 +50,7 @@ def test_gene_cache(Session, project, annotation):
             id="ABCDEFGHIJKL",
             title="title",
             organism_id=1,
+            assembly_id=1,
             technology_id=2,
             modification_type="RNA",
             project_id=project[0].id,
@@ -75,7 +76,7 @@ def test_gene_cache(Session, project, annotation):
             dataset_id="ABCDEFGHIJKL", modification_id=1
         )
         data_annotation = DataAnnotation(
-            id=99, data_id=99, gene_id="ENSG4", feature="CDS"
+            id=99, data_id=99, genomic_annotation_id=6, feature="CDS"
         )
         session.add_all([dataset, data, association, data_annotation])
         session.commit()

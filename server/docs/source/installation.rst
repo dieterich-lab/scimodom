@@ -231,7 +231,7 @@ To execute the tests, run under the *server* directory:
 
 The backend contract tests fail if the merged specs look older than the fragments (an mtime check that can false-alarm; re-generate the docs if this ever happens). To run the deselected test that validates assembly creation, use the ``-m network`` flag. This test takes several minutes to complete as it relies on successful download from Ensembl.
 
-Tests using the ``DialectSession`` fixture (*tests/integration/services/conftest.py*) run on SQLite, and also on MariaDB with the ``-m mariadb`` flag, given an empty database in ``SCIMODOM_TEST_MARIADB_URI`` (a database with tables is refused, never touched). They are deselected by default. The simplest is a throwaway container, separate from the development database, kept in memory only, and removed when stopped:
+Tests using the ``DialectSession`` fixture (*tests/integration/services/conftest.py*) run on SQLite, and also on MariaDB with the ``-m mariadb`` flag; the migration tests (*tests/integration/migrations*) run on MariaDB only. Both need an empty database in ``SCIMODOM_TEST_MARIADB_URI`` (a database with tables is refused, never touched). They are deselected by default. The simplest is a throwaway container, separate from the development database, kept in memory only, and removed when stopped:
 
 .. code-block:: bash
 
@@ -243,7 +243,7 @@ Tests using the ``DialectSession`` fixture (*tests/integration/services/conftest
   # wait until this succeeds
   docker exec scimodom-test-db healthcheck.sh --connect --innodb_initialized
   SCIMODOM_TEST_MARIADB_URI='mysql+mysqldb://test:test@127.0.0.1:3308/test' \
-    pytest -m mariadb tests/integration/services
+    pytest -m mariadb tests/integration
   docker stop scimodom-test-db
 
 The password is not a secret: the user exists only in this container, reachable from the local host only.

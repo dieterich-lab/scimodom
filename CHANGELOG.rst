@@ -31,11 +31,17 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Assemblies are no longer added on the fly by an import (upload, Compare): an unknown assembly is rejected, assemblies are added by administrators only :issue:`157`
 - Ensembl REST over https; release 116 (jun2026) is read from rest.ensembl.org, which has no archive host :issue:`157`
 - Ensembl 116 GTF files of non-vertebrates (fly, worm) are named after the Ensembl Genomes release (63) :issue:`157`
+- The current annotation is recorded per assembly and source (``current_annotation``); ``annotation_version`` is removed, the annotation release is a string :issue:`214`
+- Genes are keyed by an integer; ``data_annotation`` references it (``genomic_annotation_id``) :issue:`214`
+- Datasets and selections record the assembly of their records :issue:`214`
+- API: the annotation ``release`` is a string :issue:`214`
+- bedRMod export: the header assembly and annotation version come from the dataset :issue:`214`
 
 **Added**
 
 - Validation of thick coordinates for import (not in DTOs or ORM models)
 - Tests on MariaDB (``-m mariadb``, deselected by default) :issue:`157`
+- Migration round trip tested on MariaDB; downgrades restore exactly or refuse :issue:`214`
 
 **Removed**
 

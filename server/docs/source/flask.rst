@@ -28,7 +28,6 @@ The command ``flask setup upsert [FILE_NAME]...`` performs an ``INSERT... ON DUP
         "assembly_version.csv": AssemblyVersion,
         "annotation_release.csv": AnnotationRelease,
         "annotation.csv": Annotation,
-        "annotation_version.csv": AnnotationVersion,
         "method.csv": DetectionMethod,
     }
 
@@ -74,11 +73,15 @@ a release declared here.
 
 .. code-block:: bash
 
-    id,release,assembly_id,source,version
-    1,110,1,ensembl,cp6qKL4t4Wws
-    2,110,2,ensembl,cp6qKL4t4Wws
+    id,release,assembly_id,source
+    1,110,1,ensembl
+    2,110,2,ensembl
 
-where *version* for assembly and annotation must match the current version specified in *assembly_version.csv* and *annotation_version.csv*, respectively.
+where *version* for assembly must match the current version specified in *assembly_version.csv*. The release is a string.
+An assembly has one current annotation per source (table ``current_annotation``). Until annotations are added by
+command, ``flask setup upsert`` makes the only annotation of an assembly and source current, unless that assembly already
+has a current annotation for this source. A left-over *annotation_version.csv*, or a *version* column in
+*annotation.csv*, is ignored.
 
 An annotation references the assembly it is in the coordinate system of, not a taxa: the taxa is reached through the
 assembly. The *assembly_id* of an annotation must be an assembly of the current assembly version. The *(source, release)*

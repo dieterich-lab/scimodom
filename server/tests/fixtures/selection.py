@@ -27,26 +27,31 @@ def selection(Session, setup):  # noqa
         modification_id=modification1.id,
         organism_id=organism1.id,
         technology_id=technology1.id,
+        assembly_id=1,
     )
     selection2 = Selection(
         modification_id=modification2.id,
         organism_id=organism1.id,
         technology_id=technology1.id,
+        assembly_id=1,
     )
     selection3 = Selection(
         modification_id=modification1.id,
         organism_id=organism2.id,
         technology_id=technology2.id,
+        assembly_id=1,
     )
     selection4 = Selection(
         modification_id=modification1.id,
         organism_id=organism1.id,
         technology_id=technology2.id,
+        assembly_id=1,
     )
     selection5 = Selection(
         modification_id=modification2.id,
         organism_id=organism2.id,
         technology_id=technology2.id,
+        assembly_id=1,
     )
 
     session.add_all([selection1, selection2, selection3, selection4, selection5])

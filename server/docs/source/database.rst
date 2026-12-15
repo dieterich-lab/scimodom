@@ -181,7 +181,18 @@ How does it work?
 Annotation
 ^^^^^^^^^^
 
-Available annotations are grouped into an ``annotation_version``, which defines the annotations used in **Sci-ModoM**. This version is recorded in a table of the same name. Annotations are *tagged* by version numbers, in case more than one is available per organism. The current ``annotation_version`` prevails. An annotation references the assembly it is in the coordinate system of, so that dependency is recorded in the database rather than left to the file system. The release is a property of the annotation: it is no longer checked against a global value, and nothing requires every organism to be on the same one.
+An assembly has one current annotation per source, recorded in ``current_annotation``. Several annotations (releases)
+of a source may exist for an assembly; the one the assembly points to is used. A composite foreign key makes the pointer
+name an annotation of its own assembly and source; it references ``annotation (id, assembly_id, source)``, a unique key
+that is redundant as a rule (``id`` is unique) but required as the target of a foreign key. An annotation references the assembly it
+is in the coordinate system of, so that dependency is recorded in the database rather than left to the file system. The
+release is a property of the annotation (a string): nothing requires every organism, or every assembly, to be on the
+same one.
+
+Genes are keyed by an integer (``genomic_annotation.id``); the gene identifier of the source (*e.g.* Ensembl) is
+``genomic_annotation.gene_id``, unique within an annotation, so that the same gene identifier may be in two annotations
+(*e.g.* of two assemblies). ``data_annotation.genomic_annotation_id`` references the integer key. Datasets and selections
+record the assembly of their records (``assembly_id``).
 
 How does it work?
 
@@ -197,6 +208,31 @@ How does it work?
   (``genomic_annotation.name``) coming from ``data_annotation`` for all dataset associated with a given *selection* (RNA modification,
   organism, and technology). These gene sets are used to feed the gene selection ``AutoComplete`` in the Search View.
 
+
+Migrations
+^^^^^^^^^^
+
+Migrations are run with Alembic, *e.g.* ``alembic upgrade head`` under the *server* directory. Every migration checks the
+database before its first change: MariaDB does not roll back schema changes, so a check that fails halfway would leave the
+database half-migrated.
+
+A downgrade restores exactly what the upgrade found, or refuses with a message naming the cause; it never invents
+values. Some data cannot be represented in an older schema, *e.g.* once an assembly has two annotations of a source, or
+records on an assembly that is not current. From then on, the downgrade refuses, and the way back is the backup taken
+before upgrading: always back up the database (and the data directory) before upgrading production.
+
+Downgrading below the current annotation pointer (revision ``467b6ad166f3``) requires the annotation version tag of the
+former schema, *e.g.* that of the setup file *annotation_version.csv*:
+
+.. code-block:: bash
+
+    alembic -x annotation_version=cp6qKL4t4Wws downgrade 7c1f2b9ad540
+
+It refuses if an annotation is not current, if records are on an assembly that is not the current one of their taxon,
+or if a release is not an integer. Downgrading below the integer gene key (revision ``d16c5eac3093``) refuses if a gene
+identifier is in more than one annotation.
+
+The round trip of these revisions is tested on MariaDB (``-m mariadb``, *tests/integration/migrations*).
 
 Database upgrade
 ^^^^^^^^^^^^^^^^

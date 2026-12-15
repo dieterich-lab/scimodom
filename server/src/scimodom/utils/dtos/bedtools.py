@@ -79,7 +79,7 @@ class ClosestRecord(BaseModel):
 
 
 class GenomicAnnotationRecord(BaseModel):
-    id: Annotated[str, Field(min_length=1, max_length=128)]
+    gene_id: Annotated[str, Field(min_length=1, max_length=128)]
     annotation_id: NonNegativeInt
     name: Optional[Annotated[str, Field(min_length=1, max_length=128)]] = None
     biotype: Optional[Annotated[str, Field(min_length=1, max_length=255)]] = None

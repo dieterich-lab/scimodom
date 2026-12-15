@@ -407,8 +407,10 @@ components:
             type: string
             description: Annotation source e.g. `ensembl`
           release:
-            type: integer
-            description: Release of `source` the annotation comes from
+            type: string
+            description: >-
+              Release of `source` the annotation comes from, e.g. `110`
+              (a string: providers do not all use integers)
           archive:
             type: string
             nullable: true

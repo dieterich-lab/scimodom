@@ -59,6 +59,10 @@ class _DatasetImportContext(_ReadOnlyImportContext):
     annotation_source: AnnotationSource
     dry_run_flag: bool
     update_flag: bool
+    # the assembly the records are stored on: the current assembly of
+    # the taxon, after liftover if needed. Without liftover, this is
+    # assembly_id; it goes with the liftover on upload (patch 3)
+    data_assembly_id: int | None = None
 
 
 class SpecsError(Exception):
@@ -396,6 +400,9 @@ class ValidatorService:
             self._context.is_liftover,
             self._context.chromosomes,
         ) = self._sanitize_assembly(self._context)
+        self._context.data_assembly_id = self._assembly_service.get_current(
+            self._context.taxa_id
+        ).id
         is_found = self._session.query(
             exists().where(Project.id == self._context.project_id)
         ).scalar()

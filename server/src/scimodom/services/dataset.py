@@ -283,6 +283,7 @@ class DatasetService:
                         modification_id,
                         context.organism_id,
                         context.technology_id,
+                        context.data_assembly_id,
                     )
                     for modification_id in context.modification_ids
                 ]
@@ -310,6 +311,7 @@ class DatasetService:
                 project_id=context.project_id,
                 organism_id=context.organism_id,
                 technology_id=context.technology_id,
+                assembly_id=context.data_assembly_id,
                 title=context.title,
                 date_added=datetime.now(timezone.utc),
                 modification_type=header["modification_type"],

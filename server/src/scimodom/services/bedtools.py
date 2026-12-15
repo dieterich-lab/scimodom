@@ -97,16 +97,16 @@ class BedToolsService:
         stream = bedtool.filter(lambda f: f.fields[2] == "gene").each(_get_gtf_attrs)
         records = [
             GenomicAnnotationRecord(
-                id=s[6], annotation_id=annotation_id, name=s[3], biotype=s[7]
+                gene_id=s[6], annotation_id=annotation_id, name=s[3], biotype=s[7]
             )
             for s in stream
         ]
         checker = GeneIdChecker()
-        checker.check_all(record.id for record in records)
+        checker.check_all(record.gene_id for record in records)
         derived_id = checker.get_intergenic_id(intergenic_feature)
         yield from records
         yield GenomicAnnotationRecord(
-            id=derived_id if intergenic_id is None else intergenic_id,
+            gene_id=derived_id if intergenic_id is None else intergenic_id,
             annotation_id=annotation_id,
         )
 
@@ -135,7 +135,7 @@ class BedToolsService:
         bedtool = pybedtools.BedTool(annotation_file.as_posix()).sort()
         for interval in bedtool:
             yield GenomicAnnotationRecord(
-                id=f"{organism}_{interval.name}",
+                gene_id=f"{organism}_{interval.name}",
                 annotation_id=annotation_id,
                 name=interval.name,
                 biotype="tRNA",

@@ -108,7 +108,7 @@ class MockValidatorService:
             yield record
 
     def create_import_context(self, importer: EufImporter, **kwargs) -> None:
-        kwargs = {**kwargs, "taxa_id": 9606}
+        kwargs = {**kwargs, "taxa_id": 9606, "data_assembly_id": 1}
         self._context = _DatasetImportContext(**kwargs)
         self._context.modification_names = {"m6A": {"short_name": "m6A", "id": 1}}
 

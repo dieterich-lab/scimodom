@@ -1,9 +1,9 @@
 from io import StringIO
 
 import pytest
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import UniqueConstraint, delete, func, select
 
-from scimodom.database.models import Annotation, AnnotationRelease
+from scimodom.database.models import Annotation, AnnotationRelease, CurrentAnnotation
 from scimodom.services.setup import SetupService
 
 # cf. #30
@@ -146,12 +146,39 @@ def test_annotation_release_archive_is_optional():
     assert AnnotationRelease.__table__.columns["release"].nullable is False
 
 
-def test_only_one_current_annotation_per_assembly_and_source():
-    # the release is deliberately not part of the key: two releases of
-    # the same source must not both be current on the same assembly
+def test_one_annotation_per_assembly_source_and_release():
+    # uq_annotation_ias is the target of the current annotation pointer
     uniques = {
         c.name: [col.name for col in c.columns]
         for c in Annotation.__table__.constraints
         if isinstance(c, UniqueConstraint)
     }
-    assert uniques == {"uq_annotation_asv": ["assembly_id", "source", "version"]}
+    assert uniques == {
+        "uq_annotation_asr": ["assembly_id", "source", "release"],
+        "uq_annotation_ias": ["id", "assembly_id", "source"],
+    }
+
+
+def test_one_current_annotation_per_assembly_and_source():
+    # several releases of a source may exist on an assembly, one is current
+    key = [c.name for c in CurrentAnnotation.__table__.primary_key.columns]
+    assert key == ["assembly_id", "source"]
+
+
+def test_add_current_annotations(Session, setup):
+    # the only annotation of an assembly and source becomes current;
+    # an existing pointer is kept; with several, none is chosen
+    with Session() as session, session.begin():
+        session.execute(delete(CurrentAnnotation))
+        session.add(Annotation(id=4, release="110", assembly_id=3, source="ensembl"))
+    service = SetupService(Session(), file_service=MockFileService)
+    service._add_current_annotations()
+    with Session() as session:
+        rows = session.execute(
+            select(CurrentAnnotation.assembly_id, CurrentAnnotation.annotation_id)
+        ).all()
+    # assembly 1 has two ensembl annotations (110, 109)
+    assert sorted(rows) == [(2, 2), (3, 4)]
+    service._add_current_annotations()
+    with Session() as session:
+        assert session.scalar(select(func.count()).select_from(CurrentAnnotation)) == 2

@@ -9,7 +9,7 @@ from scimodom.database.models import (
     AssemblyVersion,
     Annotation,
     AnnotationRelease,
-    AnnotationVersion,
+    CurrentAnnotation,
     DetectionMethod,
 )
 
@@ -92,27 +92,22 @@ def setup(Session):
         ),
     ]
     add.extend(assembly)
-    annotation_version = [
-        AnnotationVersion(version_num="EyRBnPeVwbzW"),
-    ]
-    add.extend(annotation_version)
     annotation_release = [
-        AnnotationRelease(source="ensembl", release=110, archive="jul2023"),
-        AnnotationRelease(source="ensembl", release=109, archive="feb2023"),
+        AnnotationRelease(source="ensembl", release="110", archive="jul2023"),
+        AnnotationRelease(source="ensembl", release="109", archive="feb2023"),
     ]
     add.extend(annotation_release)
     annotation = [
-        Annotation(
-            release=110, assembly_id=1, source="ensembl", version="EyRBnPeVwbzW"
-        ),
-        Annotation(
-            release=110, assembly_id=2, source="ensembl", version="EyRBnPeVwbzW"
-        ),
-        Annotation(
-            release=109, assembly_id=1, source="ensembl", version="A8syx5TzWlK0"
-        ),
+        Annotation(id=1, release="110", assembly_id=1, source="ensembl"),
+        Annotation(id=2, release="110", assembly_id=2, source="ensembl"),
+        Annotation(id=3, release="109", assembly_id=1, source="ensembl"),
     ]
     add.extend(annotation)
+    current_annotation = [
+        CurrentAnnotation(assembly_id=1, source="ensembl", annotation_id=1),
+        CurrentAnnotation(assembly_id=2, source="ensembl", annotation_id=2),
+    ]
+    add.extend(current_annotation)
     method = [
         DetectionMethod(
             id="0ee048bc", cls="NGS 2nd generation", meth="Chemical-assisted sequencing"

@@ -4,7 +4,7 @@ import { handleRequest, HTTP } from '@/services/API'
 interface Annotation {
   id: number
   source: string
-  release: number
+  release: string
   archive: string | null
   browse_url: string | null
   assembly_id: number

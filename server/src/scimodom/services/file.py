@@ -240,7 +240,7 @@ class FileService:
         self,
         taxa_id: int,
         source: str,
-        release: int,
+        release: str,
         assembly_name: str | None = None,
     ) -> Path:
         """Construct path to the annotation files of one source and release.
@@ -262,7 +262,7 @@ class FileService:
         self,
         taxa_id: int,
         source: str,
-        release: int,
+        release: str,
         assembly_name: str | None = None,
     ) -> Path:
         """Create the annotation directory of one source and release.

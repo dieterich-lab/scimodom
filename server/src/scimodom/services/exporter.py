@@ -15,10 +15,8 @@ from scimodom.database.models import (
     Modomics,
     Dataset,
     Data,
-    Assembly,
-    AssemblyVersion,
     Annotation,
-    AnnotationVersion,
+    CurrentAnnotation,
 )
 from scimodom.utils.specs.euf import EUF_VERSION
 
@@ -68,22 +66,16 @@ class Exporter:
         for line in self._generate_records(dataset):
             yield line.encode("utf-8")
 
-    def _get_assembly(self, taxa_id) -> str:
-        return self._session.execute(
-            select(Assembly.name)
-            .join(AssemblyVersion, Assembly.version == AssemblyVersion.version_num)
-            .where(Assembly.taxa_id == taxa_id)
-        ).scalar_one()
-
-    def _get_annotation_version(self, taxa_id) -> int:
+    def _get_annotation_version(self, dataset: Dataset) -> str:
+        # the current annotation of the assembly of the records
         # TODO: annotation source
         return self._session.execute(
             select(Annotation.release)
-            .join(
-                AnnotationVersion, Annotation.version == AnnotationVersion.version_num
+            .join(CurrentAnnotation, CurrentAnnotation.annotation_id == Annotation.id)
+            .where(
+                CurrentAnnotation.assembly_id == dataset.assembly_id,
+                CurrentAnnotation.source == "ensembl",
             )
-            .join(Assembly, Annotation.inst_assembly)
-            .where(Assembly.taxa_id == taxa_id, Annotation.source == "ensembl")
         ).scalar_one()
 
     def _get_modification_names(self, dataset: Dataset) -> str:
@@ -106,10 +98,9 @@ class Exporter:
         yield f"#modification_type={dataset.modification_type}\n"
         modification_names = self._get_modification_names(dataset)
         yield f"#modification_names={modification_names}\n"
-        assembly = self._get_assembly(taxa_id)
-        yield f"#assembly={assembly}\n"
+        yield f"#assembly={dataset.inst_assembly.name}\n"
         yield "#annotation_source=Ensembl\n"
-        annotation_version = self._get_annotation_version(taxa_id)
+        annotation_version = self._get_annotation_version(dataset)
         yield f"#annotation_version={annotation_version}\n"
         yield f"#sequencing_platform={_or_default(dataset.sequencing_platform, '')}\n"
         yield f"#basecalling={_or_default(dataset.basecalling, '')}\n"
