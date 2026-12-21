@@ -80,6 +80,12 @@ def mocks(mocker):
         dataset = mocker.create_autospec(DatasetService, instance=True)
 
     Mocks.utilities.get_modomics_id_by_short_name.return_value = "2000000006A"
+    # by name: of the taxon of the template (human, unless mouse)
+    Mocks.assembly.get_by_name.return_value.taxa_id = 9606
+    mouse = mocker.Mock(taxa_id=10090)
+    Mocks.assembly.get_by_name.side_effect = lambda name: (
+        mouse if name.startswith("GRCm") else mocker.DEFAULT
+    )
     Mocks.utilities.get_method_id_by_name.return_value = "01d26feb"
     return Mocks
 
@@ -191,10 +197,10 @@ def test_save_request(service, mocks):
 
 def test_load_template(service, mocks):
     _request_file(mocks, TEMPLATE)
-    mocks.assembly.get_by_taxa_and_name.return_value.id = 7
+    mocks.assembly.get_by_name.return_value.id = 7
     template = service.load_template("UUID")
     assert template.metadata[0].organism.assembly_id == 7
-    mocks.assembly.get_by_taxa_and_name.assert_called_once_with(9606, "GRCh38")
+    mocks.assembly.get_by_name.assert_called_once_with("GRCh38")
 
 
 def test_load_template_invalid(service, mocks):
@@ -217,7 +223,7 @@ def test_assign_assembly_ids_given_id_is_checked(service, mocks):
     mocks.assembly.get_by_id.return_value.taxa_id = 9606
     service.assign_assembly_ids(template)
     mocks.assembly.get_by_id.assert_called_once_with(1)
-    mocks.assembly.get_by_taxa_and_name.assert_not_called()
+    mocks.assembly.get_by_name.assert_not_called()
     assert template.metadata[0].organism.assembly_id == 1
 
 
@@ -226,10 +232,20 @@ def test_assign_assembly_ids_not_found(service, mocks, assembly_id):
     template = ProjectTemplate.model_validate(TEMPLATE)
     template.metadata[0].organism.assembly_id = assembly_id
     mocks.assembly.get_by_id.side_effect = NoResultFound
-    mocks.assembly.get_by_taxa_and_name.side_effect = NoResultFound
+    mocks.assembly.get_by_name.side_effect = NoResultFound
     with pytest.raises(AssemblyNotFoundError) as exc:
         service.assign_assembly_ids(template)
     assert str(exc.value) == "No such assembly 'GRCh38' for organism '9606'"
+
+
+def test_assign_assembly_ids_other_taxon(service, mocks):
+    # names are unique: the taxon is checked
+    template = ProjectTemplate.model_validate(TEMPLATE)
+    mocks.assembly.get_by_name.return_value.taxa_id = 10090
+    with pytest.raises(AssemblyNotFoundError) as exc:
+        service.assign_assembly_ids(template)
+    assert str(exc.value) == "No such assembly 'GRCh38' for organism '9606'"
+    assert template.metadata[0].organism.assembly_id is None
 
 
 # create_project
@@ -461,7 +477,7 @@ def test_plan_batch_import_invalid_request(service, mocks, tmp_path):
 
 def test_plan_batch_import_assembly_not_found(service, mocks, tmp_path):
     _batch_request(mocks, _entry("a.bedrmod", assembly_id=None))
-    mocks.assembly.get_by_taxa_and_name.side_effect = NoResultFound
+    mocks.assembly.get_by_name.side_effect = NoResultFound
     with pytest.raises(AssemblyNotFoundError):
         service.plan_batch_import(tmp_path, "UUID")
 

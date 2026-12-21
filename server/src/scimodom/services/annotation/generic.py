@@ -15,7 +15,6 @@ from scimodom.database.models import (
     Annotation,
     AnnotationRelease,
     Assembly,
-    AssemblyVersion,
     CurrentAnnotation,
     DataAnnotation,
     GenomicAnnotation,
@@ -33,6 +32,12 @@ logger = logging.getLogger(__name__)
 
 class AnnotationNotFoundError(Exception):
     """Exception handling for a non-existing Annotation."""
+
+
+class CurrentAnnotationExistsError(Exception):
+    """The assembly already has a current annotation of this source."""
+
+    pass
 
 
 class UnknownGeneIdError(Exception):
@@ -74,9 +79,8 @@ class GenericAnnotationService(ABC):
     def _select_current_annotations() -> Select:
         """Select current annotations.
 
-        An annotation is current if an assembly points to it
-        (CurrentAnnotation). Until assemblies are no longer versioned,
-        only the current assembly of a taxon is considered.
+        An annotation is current if its assembly points to it
+        (CurrentAnnotation), for its source.
 
         :return: Query of Annotation, with Assembly joined
         """
@@ -84,40 +88,109 @@ class GenericAnnotationService(ABC):
             select(Annotation)
             .join(CurrentAnnotation, CurrentAnnotation.annotation_id == Annotation.id)
             .join(Assembly, Annotation.inst_assembly)
-            .join(AssemblyVersion, Assembly.version == AssemblyVersion.version_num)
         )
 
     @abstractmethod
-    def _annotate_data_in_database(self, taxa_id: int, dataset_id: str):
+    def _annotate_data_in_database(self, assembly_id: int, dataset_id: str):
         pass
 
-    def get_current_by_taxa_and_source(
-        self,
-        taxa_id: int,
-        source: str,
-    ) -> Annotation:
-        """Retrieve the current annotation of a taxon by source.
+    @abstractmethod
+    def _create_records(self, annotation: Annotation, **kwargs: Any) -> None:
+        """Download the files of an annotation and add its genes.
 
-        :param taxa_id: NCBI taxon
-        :param source: Annotation source
-        :raise: AnnotationNotFoundError
+        Files are removed on failure; the caller is responsible
+        for the transaction.
+
+        :param annotation: Annotation instance
+        """
+
+    def get_current(self, assembly_id: int) -> Annotation:
+        """Retrieve the current annotation of an assembly.
+
+        :param assembly_id: Assembly ID
+        :raise AnnotationNotFoundError: If the assembly has none
         :return: Annotation instance
         """
         try:
             return self._session.execute(
                 self._select_current_annotations().where(
-                    Assembly.taxa_id == taxa_id,
-                    Annotation.source == source,
+                    Annotation.assembly_id == assembly_id,
+                    Annotation.source == self.ANNOTATION_SOURCE,
                 )
             ).scalar_one()
         except NoResultFound:
             raise AnnotationNotFoundError(
-                f"No such {source} annotation for taxonomy ID: {taxa_id}."
+                f"No current {self.ANNOTATION_SOURCE} annotation "
+                f"for assembly ID: {assembly_id}."
+            ) from None
+
+    def add(
+        self,
+        assembly: Assembly,
+        release: str,
+        archive: str | None = None,
+        **kwargs: Any,
+    ) -> Annotation:
+        """Add the first annotation of this source to an assembly.
+
+        The release is recorded if new. The annotation, its files and
+        its genes are created unless they exist (e.g. left over from a
+        previous attempt). The annotation becomes current. Replacing a
+        current annotation is an upgrade, which this does not do.
+
+        :param assembly: Assembly, which must have its files
+        :param release: Release
+        :param archive: Archive the release is served from
+        :raise CurrentAnnotationExistsError: If the assembly already
+        has a current annotation of this source
+        :raise ValueError: If the release is known with another archive
+        :return: Annotation
+        """
+        source = self.ANNOTATION_SOURCE
+        if self._session.get(CurrentAnnotation, (assembly.id, source)) is not None:
+            raise CurrentAnnotationExistsError(
+                f"Assembly '{assembly.name}' already has a current {source} "
+                "annotation: use the upgrade instead."
             )
+        try:
+            annotation_release = self._session.get(AnnotationRelease, (source, release))
+            if annotation_release is None:
+                self._session.add(
+                    AnnotationRelease(source=source, release=release, archive=archive)
+                )
+            elif archive is not None and annotation_release.archive != archive:
+                raise ValueError(
+                    f"Release '{release}' of {source} is served from "
+                    f"'{annotation_release.archive}', not '{archive}'."
+                )
+            annotation = self._session.execute(
+                select(Annotation).filter_by(
+                    assembly_id=assembly.id, source=source, release=release
+                )
+            ).scalar_one_or_none()
+            if annotation is None:
+                annotation = Annotation(
+                    assembly_id=assembly.id, source=source, release=release
+                )
+                self._session.add(annotation)
+                self._session.flush()
+            if not self._has_records(annotation):
+                self._create_records(annotation, **kwargs)
+            self._session.add(
+                CurrentAnnotation(
+                    assembly_id=assembly.id, source=source, annotation_id=annotation.id
+                )
+            )
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            raise
+        return annotation
 
     def get_annotations(
         self,
         taxa_id: int | None = None,
+        assembly_id: int | None = None,
     ) -> list[dict[str, Any]]:
         """Get all current annotations of this source.
 
@@ -126,6 +199,7 @@ class GenericAnnotationService(ABC):
         overrides this.
 
         :param taxa_id: NCBI taxon or None
+        :param assembly_id: Assembly ID or None
         :return: JSON array with extended annotations
         """
         query = (
@@ -137,6 +211,8 @@ class GenericAnnotationService(ABC):
         )
         if taxa_id is not None:
             query = query.where(Assembly.taxa_id == taxa_id)
+        if assembly_id is not None:
+            query = query.where(Assembly.id == assembly_id)
         return [
             {
                 "id": row.Annotation.id,
@@ -149,7 +225,9 @@ class GenericAnnotationService(ABC):
                 "taxa_id": row.Taxa.id,
                 "taxa_name": row.Taxa.name,
             }
-            for row in self._session.execute(query.order_by(Assembly.taxa_id))
+            for row in self._session.execute(
+                query.order_by(Assembly.taxa_id, Assembly.name)
+            )
         ]
 
     def get_release_path(self, annotation: Annotation) -> Path:
@@ -168,17 +246,17 @@ class GenericAnnotationService(ABC):
 
     def annotate_data(
         self,
-        taxa_id: int,
+        assembly_id: int,
         dataset_id: str,
         selection_ids: list[int],
     ) -> None:
-        """Wrap data annotation.
+        """Wrap data annotation, with the current annotation.
 
-        :param taxa_id: NCBI taxon
+        :param assembly_id: Assembly of the dataset
         :dataset_id: Dataset identifier
         :selection_ids: A list of associated selection identifiers
         """
-        self._annotate_data_in_database(taxa_id, dataset_id)
+        self._annotate_data_in_database(assembly_id, dataset_id)
         for selection_id in selection_ids:
             self._gene_service.update_gene_cache(selection_id)
 
@@ -238,7 +316,7 @@ class GenericAnnotationService(ABC):
         The annotation table does not record the state of an annotation.
         This function asserts if the annotation has been set up
         by checking if the database contains GenomicAnnotation
-        records for it, which are created by `create_current`.
+        records for it, which are created by `add`.
         It is what makes the latter idempotent, so that re-running
         it does not duplicate records.
 

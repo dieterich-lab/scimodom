@@ -82,9 +82,9 @@ def test_liftover(Session, datafiles, tmp_path, test_data, setup):
     Path(datafiles, filen).rename(test_data / filen)
 
     assembly_service = _get_assembly_service(Session, tmp_path)
-    assembly = assembly_service.get_by_id(3)
+    target = assembly_service.get_by_id(1)
     with assembly_service.create_lifted_file(
-        assembly, Path(datafiles, "raw.bedrmod")
+        "GRCh37", target, Path(datafiles, "raw.bedrmod")
     ) as fp:
         lines = fp.read().splitlines()
     assert lines == LIFTED_RECORDS

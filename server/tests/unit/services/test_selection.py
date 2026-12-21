@@ -1,8 +1,10 @@
 from datetime import datetime
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
 from scimodom.database.models import (
+    Annotation,
+    CurrentAnnotation,
     Dataset,
     DatasetModificationAssociation,
     DetectionTechnology,
@@ -11,11 +13,12 @@ from scimodom.database.models import (
     ProjectSelection,
     Selection,
 )
-from scimodom.services.selection import SelectionService
+from scimodom.services.selection import ProjectSelectionError, SelectionService
 from scimodom.utils.dtos.project import (
     ProjectMetaDataDto,
     ProjectOrganismDto,
 )
+from tests.mocks.assembly import get_db_assembly_service
 
 
 class MockGeneService:
@@ -27,18 +30,30 @@ class MockGeneService:
 
 
 def _get_selection_service(Session):
-    return SelectionService(Session(), gene_service=MockGeneService())
+    session = Session()
+    return SelectionService(
+        session,
+        gene_service=MockGeneService(),
+        assembly_service=get_db_assembly_service(session),
+    )
 
 
 # tests
 
 
-def _metadata(cto="Cell type 1", modomics_id="2000000006A", tech="Technology 1"):
+def _metadata(
+    cto="Cell type 1",
+    modomics_id="2000000006A",
+    tech="Technology 1",
+    assembly_name="GRCh38",
+    assembly_id=1,
+    rna="WTS",
+):
     organism = ProjectOrganismDto(
-        taxa_id=9606, cto=cto, assembly_name="GRCh38", assembly_id=1
+        taxa_id=9606, cto=cto, assembly_name=assembly_name, assembly_id=assembly_id
     )
     return ProjectMetaDataDto(
-        rna="WTS",
+        rna=rna,
         modomics_id=modomics_id,
         tech=tech,
         method_id="91b145ea",
@@ -64,6 +79,7 @@ def test_add_project_selections(Session, setup, project):  # noqa
         assert project_selections[0].modification_id == 1
         assert project_selections[0].organism_id == 1
         assert project_selections[0].technology_id == 1
+        assert project_selections[0].assembly_id == 1
         # a selection exists only with data
         assert session.scalar(select(func.count()).select_from(Selection)) == 0
 
@@ -109,6 +125,74 @@ def test_add_project_selections_other_project(Session, selection, project):  # n
     service.add_project_selections(smid2, [_metadata()])
     with Session() as session:
         assert session.scalar(select(func.count()).select_from(ProjectSelection)) == 2
+
+
+def test_add_project_selections_without_assembly_id(Session, setup, project):  # noqa
+    # e.g. flask project add-selection: the assembly is given by name
+    smid = project[0].id
+    service = _get_selection_service(Session)
+    service.add_project_selections(smid, [_metadata(assembly_id=None)])
+    with Session() as session:
+        assert session.scalars(select(ProjectSelection.assembly_id)).all() == [1]
+
+
+def test_add_project_selections_other_assembly(Session, setup, project):  # noqa
+    # one project selection per assembly
+    smid = project[0].id
+    service = _get_selection_service(Session)
+    session = service._session
+    session.add(CurrentAnnotation(assembly_id=3, source="ensembl", annotation_id=3))
+    session.execute(update(Annotation).filter_by(id=3).values(assembly_id=3))
+    session.commit()
+    service.add_project_selections(
+        smid, [_metadata(), _metadata(assembly_name="GRCh37", assembly_id=3)]
+    )
+    with Session() as session:
+        assert sorted(session.scalars(select(ProjectSelection.assembly_id))) == [1, 3]
+
+
+@pytest.mark.parametrize(
+    "metadata,message",
+    [
+        (
+            _metadata(assembly_name="hg38", assembly_id=None),
+            "No assembly 'hg38' for taxon '9606'.",
+        ),
+        (
+            _metadata(assembly_name="grch38", assembly_id=None),
+            "No assembly 'grch38' for taxon '9606'.",
+        ),
+        (
+            # assembly of another organism
+            _metadata(assembly_name="GRCm38", assembly_id=None),
+            "No assembly 'GRCm38' for taxon '9606'.",
+        ),
+        (
+            _metadata(assembly_id=3),
+            "Assembly ID '3' is not 'GRCh38' for taxon '9606'.",
+        ),
+        (
+            _metadata(assembly_name="GRCh37", assembly_id=3),
+            "Assembly 'GRCh37' has no current annotation for RNA type 'WTS'.",
+        ),
+        (
+            _metadata(rna="tRNA"),
+            "Assembly 'GRCh38' has no current annotation for RNA type 'tRNA'.",
+        ),
+    ],
+)
+def test_add_project_selections_invalid_assembly(
+    Session, setup, project, metadata, message
+):  # noqa
+    # datasets could not be added for that selection
+    smid = project[0].id
+    service = _get_selection_service(Session)
+    with pytest.raises(ProjectSelectionError) as exc:
+        service.add_project_selections(smid, [_metadata(), metadata])
+    assert str(exc.value) == message
+    with Session() as session:
+        assert session.scalar(select(func.count()).select_from(ProjectSelection)) == 0
+        assert session.scalar(select(func.count()).select_from(Modification)) == 0
 
 
 def test_add_project_selections_is_atomic(Session, setup, project):  # noqa
@@ -176,7 +260,7 @@ def _key(row):
     return (row["modification_id"], row["organism_id"], row["technology_id"])
 
 
-EXPECTED_SELECTION = {
+EXPECTED_BASE = {
     "modification_id": 1,
     "rna_type": "WTS",
     "rna_type_name": "whole transcriptome",
@@ -192,7 +276,13 @@ EXPECTED_SELECTION = {
     "taxa_name": "Homo sapiens",
     "taxa_short_name": "H. sapiens",
     "cto": "Cell type 1",
+}
+
+EXPECTED_SELECTION = {
+    **EXPECTED_BASE,
     "selection_id": 1,
+    "assembly_id": 1,
+    "assembly_name": "GRCh38",
 }
 
 
@@ -212,7 +302,7 @@ def test_get_selections_all_selections(Session, selection, project_selection):  
 
 
 def test_get_project_selections(Session, selection, project_selection):  # noqa
-    # same combinations (and format) as the selections of the fixture
+    # the fixture declares the selections of the fixture: same rows
     service = _get_selection_service(Session)
     expected = sorted(service.get_selections(), key=_key)
     result = sorted(service.get_project_selections("12345678"), key=_key)
@@ -254,6 +344,44 @@ def test_get_project_selections_without_selection(
         if key != (1, 1, 1)
     )
     assert len(service.get_selections()) == 4
+
+
+def test_get_project_selections_two_assemblies(
+    Session, selection, project_selection
+):  # noqa
+    # a selection on another assembly belongs to the project only
+    # if it is declared on that assembly
+    service = _get_selection_service(Session)
+    session = service._session
+    selection_id = service.get_or_create_selection(1, 1, 1, 3)
+    session.commit()
+    result = service.get_project_selections("12345678")
+    assert len(result) == 5
+    assert {row["assembly_id"] for row in result} == {1}
+    session.add(
+        ProjectSelection(
+            project_id="12345678",
+            modification_id=1,
+            organism_id=1,
+            technology_id=1,
+            assembly_id=3,
+        )
+    )
+    session.commit()
+    result = [
+        row
+        for row in service.get_project_selections("12345678")
+        if _key(row) == (1, 1, 1)
+    ]
+    assert sorted(result, key=lambda row: row["assembly_id"]) == [
+        EXPECTED_SELECTION,
+        {
+            **EXPECTED_SELECTION,
+            "selection_id": selection_id,
+            "assembly_id": 3,
+            "assembly_name": "GRCh37",
+        },
+    ]
 
 
 def test_get_project_selections_other_project(

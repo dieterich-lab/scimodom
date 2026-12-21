@@ -9,3 +9,7 @@ Rules:
   step without side effects, and an `execute` step that returns a result object.
   Failures that leave work partially done are reported with an exception.
 """
+
+
+class ProvisioningError(Exception):
+    """Failed to provision reference data (assembly, annotation)."""

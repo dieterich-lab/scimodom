@@ -17,7 +17,7 @@ import { type ProjectMetaData, type ProjectOrganism } from '@/services/managemen
 import { type Modomics } from '@/services/modomics'
 import { type DetectionMethod } from '@/services/detection-method'
 import { type Taxa } from '@/services/taxa'
-import { type Assembly } from '@/services/assembly'
+import { type AssemblyRef } from '@/services/assembly'
 
 interface FormDataMetadata extends Partial<Omit<ProjectMetaData, 'organism'>> {
   organism: Partial<ProjectOrganism>
@@ -113,9 +113,16 @@ function selectTaxa(field: FieldEntry<FormDataMetadata>, data: Taxa) {
   field.value.organism.taxa_id = data.taxa_id
 }
 
-function selectAssembly(field: FieldEntry<FormDataMetadata>, data: Assembly) {
-  field.value.organism.assembly_id = data.id
-  field.value.organism.assembly_name = data.name
+// undefined: the assembly chosen from the list no longer applies (the
+// RNA type or taxon changed); a name typed in the text field is kept
+function selectAssembly(field: FieldEntry<FormDataMetadata>, data?: AssemblyRef) {
+  if (data) {
+    field.value.organism.assembly_id = data.id
+    field.value.organism.assembly_name = data.name
+  } else if (field.value.organism.assembly_id != null) {
+    field.value.organism.assembly_id = undefined
+    field.value.organism.assembly_name = undefined
+  }
 }
 </script>
 <template>
@@ -188,6 +195,7 @@ function selectAssembly(field: FieldEntry<FormDataMetadata>, data: Assembly) {
 
           <FormAssemblySelect
             :taxa-id="field.value.organism.taxa_id"
+            :rna-type="field.value.rna"
             @change="(data) => selectAssembly(field, data)"
             :error="errors[`metadata[${idx}].organism.assembly_id`]"
           />

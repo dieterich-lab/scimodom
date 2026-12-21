@@ -3,7 +3,7 @@ from io import StringIO
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.exc import NoResultFound
 
 from datetime import datetime
@@ -15,6 +15,7 @@ from scimodom.database.models import (
     ProjectSelection,
     Selection,
 )
+from scimodom.services.annotation import AnnotationNotFoundError
 from scimodom.services.validator import (
     _DatasetImportContext,
     _ReadOnlyImportContext,
@@ -64,13 +65,13 @@ class MockBedToolsService:
 class MockAssemblyService:
     def __init__(
         self,
-        is_current: bool,
         assemblies_by_id: dict[int, Assembly],
         assemblies_by_name: dict[int, dict[str, Assembly]],
+        chains: set[tuple[str, str]],
     ):
-        self._is_current = is_current
         self._assemblies_by_id = assemblies_by_id
         self._assemblies_by_name = assemblies_by_name
+        self._chains = chains
 
     def get_by_id(self, assembly_id: int) -> Assembly:
         try:
@@ -84,27 +85,16 @@ class MockAssemblyService:
         except KeyError:
             raise NoResultFound
 
-    def is_current_assembly(self, assembly: Assembly) -> bool:  # noqa
-        return self._is_current
+    def has_chain(self, assembly_name: str, target: Assembly) -> bool:
+        return (assembly_name, target.name) in self._chains
 
-    def get_chroms(self, taxa_id: int) -> list[dict[str, str | int]]:  # noqa
+    def get_chroms(self, assembly: Assembly) -> list[dict[str, str | int]]:  # noqa
         return [{"chrom": "1", "size": 1000}]
-
-    def get_name_for_version(self, taxa_id: int) -> str:  # noqa
-        return "GRCh38"
-
-    def get_current(self, taxa_id: int) -> Assembly:
-        # the assembly of the taxon with the current version
-        (assembly,) = [
-            assembly
-            for assembly in self._assemblies_by_name[taxa_id].values()
-            if assembly.version == "GcatSmFcytpU"
-        ]
-        return assembly
 
     def create_lifted_file(
         self,
-        assembly: Assembly,
+        assembly_name: str,
+        target: Assembly,
         raw_file: str,
         unmapped_file: str | None = None,
         threshold: float = ImportLimits.LIFTOVER.max,
@@ -118,8 +108,13 @@ class MockAssemblyService:
 
 
 class MockAnnotationService:
-    def __init__(self, check_source_result):
+    def __init__(self, check_source_result, annotated_assembly_ids):
         self._check_source_result = check_source_result
+        self._annotated_assembly_ids = annotated_assembly_ids
+
+    def get_current(self, annotation_source: AnnotationSource, assembly_id: int):
+        if assembly_id not in self._annotated_assembly_ids:
+            raise AnnotationNotFoundError
 
     def check_annotation_source(
         self, annotation_source: AnnotationSource, modification_ids: list[int]
@@ -143,36 +138,41 @@ def input_ctx(project, project_selection):  # noqa
     }
 
 
+def _declare_on_assembly(Session, project_id, assembly_id):
+    # the project selections of the fixture, also on another assembly
+    with Session() as session:
+        rows = session.scalars(
+            select(ProjectSelection).filter_by(project_id=project_id, assembly_id=1)
+        ).all()
+        session.add_all(
+            ProjectSelection(
+                project_id=project_id,
+                modification_id=row.modification_id,
+                organism_id=row.organism_id,
+                technology_id=row.technology_id,
+                assembly_id=assembly_id,
+            )
+            for row in rows
+        )
+        session.commit()
+
+
+ASSEMBLIES = {
+    1: Assembly(id=1, name="GRCh38", alt_name="hg38", taxa_id=9606),
+    2: Assembly(id=2, name="GRCm38", alt_name="mm10", taxa_id=10090),
+    3: Assembly(id=3, name="GRCh37", alt_name="hg19", taxa_id=9606),
+}
+
+
 def _get_validator_service(
     session,
-    is_current_assembly=True,
     assemblies_by_id=None,
     check_source_result=True,
+    annotated_assembly_ids=(1, 2),
+    chains=(("GRCh37", "GRCh38"),),
 ):
     if assemblies_by_id is None:
-        assemblies_by_id = {
-            1: Assembly(
-                id=1,
-                name="GRCh38",
-                alt_name="hg38",
-                taxa_id=9606,
-                version="GcatSmFcytpU",
-            ),
-            2: Assembly(
-                id=2,
-                name="GRCm38",
-                alt_name="mm10",
-                taxa_id=10090,
-                version="GcatSmFcytpU",
-            ),
-            3: Assembly(
-                id=3,
-                name="GRCh37",
-                alt_name="hg19",
-                taxa_id=9606,
-                version="J9dit7Tfc6Sb",
-            ),
-        }
+        assemblies_by_id = ASSEMBLIES
     assemblies_by_name = defaultdict(dict)
     for assembly in assemblies_by_id.values():
         assemblies_by_name[assembly.taxa_id].update({assembly.name: assembly})
@@ -181,12 +181,13 @@ def _get_validator_service(
         session=session,
         bedtools_service=MockBedToolsService(),
         assembly_service=MockAssemblyService(
-            is_current=is_current_assembly,
             assemblies_by_id=assemblies_by_id,
             assemblies_by_name=assemblies_by_name,
+            chains=set(chains),
         ),
         annotation_service=MockAnnotationService(
-            check_source_result=check_source_result
+            check_source_result=check_source_result,
+            annotated_assembly_ids=set(annotated_assembly_ids),
         ),
     )
 
@@ -199,25 +200,48 @@ def _get_validator_service(
 def test_read_only_import_context(Session, setup):  # noqa
     importer = EufImporter(stream=StringIO(GOOD_EUF_FILE), source="test")
     service = _get_validator_service(Session())
-    service.create_read_only_import_context(importer=importer, taxa_id=9606)
+    service.create_read_only_import_context(importer=importer, assembly=ASSEMBLIES[1])
     assert service.get_read_only_context() == _ReadOnlyImportContext(
-        taxa_id=9606,
         assembly_id=1,
-        is_liftover=False,
+        liftover_from=None,
         chromosomes={"1": 1000},
         modification_names={"a": {"short_name": "m6A", "id": hash("m6A")}},
     )
 
 
-def test_read_only_import_context_unknown_assembly(Session, setup):
-    # NCBI36 is a valid Ensembl assembly, but it was not added: it is
-    # not added on the fly, the import fails
+def test_read_only_import_context_liftover(Session, setup):  # noqa
+    # records on GRCh37 are compared on GRCh38, the assembly given
+    euf_file = GOOD_EUF_FILE.replace(r"#assembly=GRCh38", r"#assembly=GRCh37")
+    importer = EufImporter(stream=StringIO(euf_file), source="test")
+    service = _get_validator_service(Session())
+    service.create_read_only_import_context(importer=importer, assembly=ASSEMBLIES[1])
+    context = service.get_read_only_context()
+    assert context.is_liftover is True
+    assert context.assembly_id == 1
+    assert context.liftover_from == "GRCh37"
+
+
+def test_read_only_import_context_no_chain(Session, setup):  # noqa
+    # NCBI36 need not exist in the database, but there is no chain
     euf_file = GOOD_EUF_FILE.replace(r"#assembly=GRCh38", r"#assembly=NCBI36")
     importer = EufImporter(stream=StringIO(euf_file), source="test")
     service = _get_validator_service(Session())
     with pytest.raises(DatasetImportError) as exc:
-        service.create_read_only_import_context(importer=importer, taxa_id=9606)
-    assert str(exc.value) == "Unknown assembly 'NCBI36' for organism '9606'."
+        service.create_read_only_import_context(
+            importer=importer, assembly=ASSEMBLIES[1]
+        )
+    assert (
+        str(exc.value) == "Cannot lift over from 'NCBI36' to 'GRCh38': no such chain."
+    )
+
+
+def test_read_only_import_context_other_organism(Session, setup):  # noqa
+    importer = EufImporter(stream=StringIO(GOOD_EUF_FILE), source="test")
+    service = _get_validator_service(Session())
+    with pytest.raises(DatasetHeaderError):
+        service.create_read_only_import_context(
+            importer=importer, assembly=ASSEMBLIES[2]
+        )
 
 
 def test_create_import_context(Session, input_ctx):
@@ -235,12 +259,9 @@ def test_create_import_context(Session, input_ctx):
         annotation_source=AnnotationSource.ENSEMBL,
         dry_run_flag=False,
         update_flag=False,
-        taxa_id=9606,
         assembly_id=1,
-        is_liftover=False,
         chromosomes={"1": 1000},
         modification_names={"a": {"short_name": "m6A", "id": 1}},
-        data_assembly_id=1,
     )
     assert service.get_validated_header() == {
         "file_format": "bedRModv2",
@@ -497,24 +518,51 @@ def test_validate_records(regexp, replacement, Session, input_ctx):
         )
 
 
-def test_create_import_context_data_assembly(Session, input_ctx):
-    # records submitted on GRCh37 are lifted over and stored on GRCh38
+def test_create_import_context_other_assembly(Session, input_ctx):
+    # records submitted on GRCh37 are stored on GRCh37, no liftover
     euf_file = GOOD_EUF_FILE.replace(r"#assembly=GRCh38", r"#assembly=GRCh37")
     importer = EufImporter(stream=StringIO(euf_file), source="test")
-    service = _get_validator_service(Session(), is_current_assembly=False)
+    _declare_on_assembly(Session, input_ctx["project_id"], 3)
+    service = _get_validator_service(Session(), annotated_assembly_ids=(1, 3))
     service.create_import_context(importer=importer, **{**input_ctx, "assembly_id": 3})
     context = service.get_import_context()
-    assert context.is_liftover is True
     assert context.assembly_id == 3
-    assert context.data_assembly_id == 1
 
 
-def test_validate_lifted_records(Session, input_ctx, caplog):
+def test_create_import_context_not_declared_on_assembly(Session, input_ctx):
+    # the project selections are declared on GRCh38 only
+    euf_file = GOOD_EUF_FILE.replace(r"#assembly=GRCh38", r"#assembly=GRCh37")
+    importer = EufImporter(stream=StringIO(euf_file), source="test")
+    service = _get_validator_service(Session(), annotated_assembly_ids=(1, 3))
+    with pytest.raises(SelectionNotFoundError) as exc:
+        service.create_import_context(
+            importer=importer, **{**input_ctx, "assembly_id": 3}
+        )
+    assert str(exc.value) == (
+        "Selection with m6A, Cell type 1, and Technology 1 (9606, GRCh37) "
+        "is not available for project '12345678'."
+    )
+
+
+def test_create_import_context_no_current_annotation(Session, input_ctx):
+    euf_file = GOOD_EUF_FILE.replace(r"#assembly=GRCh38", r"#assembly=GRCh37")
+    importer = EufImporter(stream=StringIO(euf_file), source="test")
+    service = _get_validator_service(Session())
+    with pytest.raises(DatasetImportError) as exc:
+        service.create_import_context(
+            importer=importer, **{**input_ctx, "assembly_id": 3}
+        )
+    assert str(exc.value) == "Assembly 'GRCh37' has no current ensembl annotation."
+
+
+def test_validate_lifted_records(Session, setup, caplog):  # noqa
     # thick values are overwritten by ValidatorService._do_lift_over
-    importer = EufImporter(stream=StringIO(GOOD_EUF_FILE), source="test")
-    service = _get_validator_service(Session(), is_current_assembly=False)
-    service.create_import_context(importer=importer, **input_ctx)
-    for record in service.get_validated_records(importer, service.get_import_context()):
+    euf_file = GOOD_EUF_FILE.replace(r"#assembly=GRCh38", r"#assembly=GRCh37")
+    importer = EufImporter(stream=StringIO(euf_file), source="test")
+    service = _get_validator_service(Session())
+    service.create_read_only_import_context(importer=importer, assembly=ASSEMBLIES[1])
+    context = service.get_read_only_context()
+    for record in service.get_validated_records(importer, context):
         assert record == EufRecord(
             chrom="1",
             start=10,
@@ -529,7 +577,7 @@ def test_validate_lifted_records(Session, input_ctx, caplog):
             frequency=Decimal("1"),
         )
     assert caplog.messages == [
-        "Lifting over from GRCh38 to GRCh38. Overwriting thick coordinates with new start and end values."
+        "Lifting over from GRCh37 to GRCh38. Overwriting thick coordinates with new start and end values."
     ]
 
 
@@ -681,8 +729,10 @@ def test_validate_records_fail(
 
 
 def test_check_duplicate_dataset_fail(Session, input_ctx, dataset):  # noqa
-    importer = EufImporter(stream=StringIO(GOOD_EUF_FILE), source="test")
+    # dataset00001 has m6A and m5C
+    importer = EufImporter(stream=StringIO(TWO_MODIFICATIONS_FILE), source="test")
     input_ctx["dataset_id"] = "XXXXXXXXXXXX"
+    input_ctx["modification_ids"] = [1, 2]
     service = _get_validator_service(Session())
     with pytest.raises(DatasetExistsError) as exc:
         service.create_import_context(importer=importer, **input_ctx)
@@ -690,6 +740,44 @@ def test_check_duplicate_dataset_fail(Session, input_ctx, dataset):  # noqa
         str(exc.value)
         == "Suspected duplicate dataset 'dataset00001' (SMID '12345678'), "
         "and title 'dataset title'."
+    )
+
+
+def test_check_duplicate_dataset_subset_of_modifications(
+    Session, input_ctx, dataset  # noqa
+):
+    # m6A only: not the same set of modifications as dataset00001
+    importer = EufImporter(stream=StringIO(GOOD_EUF_FILE), source="test")
+    input_ctx["dataset_id"] = "XXXXXXXXXXXX"
+    service = _get_validator_service(Session())
+    service.create_import_context(importer=importer, **input_ctx)
+
+
+def test_check_duplicate_dataset_other_assembly(Session, input_ctx, dataset):  # noqa
+    euf_file = TWO_MODIFICATIONS_FILE.replace("#assembly=GRCh38", "#assembly=GRCh37")
+    importer = EufImporter(stream=StringIO(euf_file), source="test")
+    input_ctx["dataset_id"] = "XXXXXXXXXXXX"
+    input_ctx["modification_ids"] = [1, 2]
+    input_ctx["assembly_id"] = 3
+    _declare_on_assembly(Session, input_ctx["project_id"], 3)
+    service = _get_validator_service(Session(), annotated_assembly_ids=(1, 3))
+    service.create_import_context(importer=importer, **input_ctx)
+
+
+def test_check_duplicate_dataset_overlapping_sets(Session, input_ctx):
+    # several candidates must not fail the check (one result expected)
+    project_id = input_ctx["project_id"]
+    _add_dataset(Session, project_id, [1, 2], eufid="DATASETONE00")
+    _add_dataset(Session, project_id, [1], eufid="DATASETTWO00")
+    _add_dataset(Session, project_id, [1], eufid="DATASETTHREE")
+    importer = EufImporter(stream=StringIO(GOOD_EUF_FILE), source="test")
+    input_ctx["dataset_id"] = "XXXXXXXXXXXX"
+    service = _get_validator_service(Session())
+    with pytest.raises(DatasetExistsError) as exc:
+        service.create_import_context(importer=importer, **input_ctx)
+    assert (
+        str(exc.value) == "Suspected duplicate dataset 'DATASETTHREE, DATASETTWO00' "
+        "(SMID '12345678'), and title 'dataset title'."
     )
 
 
@@ -804,6 +892,7 @@ def test_update_fail_modifications(
         ),
         ({"technology_id": 2}, "technology_id: Dataset has '2', got '1'"),
         ({"organism_id": 2}, "organism_id: Dataset has '2', got '1'"),
+        ({"assembly_id": 3}, "assembly_id: Dataset has '3', got '1'"),
         # (
         #     {"modification_type": "DNA"},
         #     "header 'modification_type': Dataset has 'DNA', got 'RNA'",
@@ -879,7 +968,7 @@ def test_selection_not_found(Session, input_ctx):
     with pytest.raises(SelectionNotFoundError) as exc:
         service.create_import_context(importer=importer, **input_ctx)
     assert str(exc.value) == (
-        "Selection with m6A, Cell type 2, and Technology 1 (9606) "
+        "Selection with m6A, Cell type 2, and Technology 1 (9606, GRCh38) "
         "is not available for project '12345678'."
     )
 
@@ -893,7 +982,7 @@ def test_selection_not_in_project(Session, input_ctx, project):  # noqa
     with pytest.raises(SelectionNotFoundError) as exc:
         service.create_import_context(importer=importer, **input_ctx)
     assert str(exc.value) == (
-        "Selection with m6A, Cell type 1, and Technology 1 (9606) "
+        "Selection with m6A, Cell type 1, and Technology 1 (9606, GRCh38) "
         "is not available for project 'ABCDEFGH'."
     )
 
@@ -916,7 +1005,7 @@ def test_selection_not_in_project_reports_missing_modifications(Session, input_c
     with pytest.raises(SelectionNotFoundError) as exc:
         service.create_import_context(importer=importer, **input_ctx)
     assert str(exc.value) == (
-        "Selection with m5C, Cell type 1, and Technology 1 (9606) "
+        "Selection with m5C, Cell type 1, and Technology 1 (9606, GRCh38) "
         "is not available for project '12345678'."
     )
 
@@ -971,14 +1060,14 @@ def test_validate_records_end_equal_to_chrom_size(Session, input_ctx):
     assert [(r.start, r.end) for r in records] == [(990, 1000)]
 
 
-def test_validate_records_range_is_not_checked_before_liftover(Session, input_ctx):
+def test_validate_records_range_is_not_checked_before_liftover(Session, setup):  # noqa
     # coordinates are those of the original assembly: sizes are unknown
     euf_file = GOOD_EUF_FILE.replace(
         "1\t0\t10\ta\t1000\t+\t0\t10\t0,0,0\t10\t1",
         "1\t5000\t5010\ta\t1000\t+\t5000\t5010\t0,0,0\t10\t1",
-    )
+    ).replace("#assembly=GRCh38", "#assembly=GRCh37")
     importer = EufImporter(stream=StringIO(euf_file), source="test")
-    service = _get_validator_service(Session(), is_current_assembly=False)
+    service = _get_validator_service(Session())
     raw_records = []
 
     def create_temp_euf_file(records):
@@ -987,9 +1076,9 @@ def test_validate_records_range_is_not_checked_before_liftover(Session, input_ct
         return "xxx"
 
     service._bedtools_service.create_temp_euf_file = create_temp_euf_file
-    service.create_import_context(importer=importer, **input_ctx)
+    service.create_read_only_import_context(importer=importer, assembly=ASSEMBLIES[1])
     records = list(
-        service.get_validated_records(importer, service.get_import_context())
+        service.get_validated_records(importer, service.get_read_only_context())
     )
     assert [(r.start, r.end) for r in raw_records] == [(5000, 5010)]  # not rejected
     assert [(r.start, r.end) for r in records] == [(10, 20)]  # mock: lifted record
@@ -1003,6 +1092,6 @@ def test_read_only_context_checks_range(Session, setup):  # noqa
     )
     importer = EufImporter(stream=StringIO(euf_file), source="test")
     service = _get_validator_service(Session())
-    service.create_read_only_import_context(importer=importer, taxa_id=9606)
+    service.create_read_only_import_context(importer=importer, assembly=ASSEMBLIES[1])
     with pytest.raises(BedImportTooManyErrors):
         list(service.get_validated_records(importer, service.get_read_only_context()))

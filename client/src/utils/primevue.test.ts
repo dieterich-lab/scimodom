@@ -54,6 +54,41 @@ test('getOptionsForPrimvueCascadeSelect 2', () => {
   ])
 })
 
+test('getOptionsForPrimvueCascadeSelect with a label function', () => {
+  // a level can be computed, e.g. a label made of two properties
+  const label = (x: TestItem) => `${x.cat1}/${x.cat2}`
+  expect(getOptionsForPrimvueCascadeSelect(TEST_ITEMS, [label, 'value'])).toStrictEqual([
+    {
+      label: 'a/x',
+      cChildren: [
+        { cat1: 'a', cat2: 'x', value: 'aaa1' },
+        { cat1: 'a', cat2: 'x', value: 'aaa2' },
+        { cat1: 'a', cat2: 'x', value: 'aaa3' }
+      ]
+    },
+    {
+      label: 'a/y',
+      cChildren: [
+        { cat1: 'a', cat2: 'y', value: 'bbb1' },
+        { cat1: 'a', cat2: 'y', value: 'bbb2' }
+      ]
+    },
+    {
+      label: 'b/z',
+      cChildren: [
+        { cat1: 'b', cat2: 'z', value: 'ccc1' },
+        { cat1: 'b', cat2: 'z', value: 'ccc2' }
+      ]
+    }
+  ])
+  // also for the leaves (sorting)
+  expect(
+    getOptionsForPrimvueCascadeSelect(TEST_ITEMS, [(x: TestItem) => x.value]).map(
+      (x) => (x as unknown as TestItem).value
+    )
+  ).toEqual(['aaa1', 'aaa2', 'aaa3', 'bbb1', 'bbb2', 'ccc1', 'ccc2'])
+})
+
 test('getOptionsForPrimvueCascadeSelect 3', () => {
   expect(getOptionsForPrimvueCascadeSelect(TEST_ITEMS, ['cat1', 'cat2', 'value'])).toStrictEqual([
     {

@@ -1,22 +1,22 @@
 <script setup lang="ts">
 import { useId } from 'vue'
-import { type Cto, type SelectionBase } from '@/services/selection'
+import { type CtoInAssembly, type SelectionBase } from '@/services/selection'
 import FormFieldWrapper from '@/components/ui/FormFieldWrapper.vue'
 import CtoSelection from '@/components/ui/CtoSelection.vue'
 import { type FormFieldProps, FORM_FIELD_DEFAULTS } from '@/utils/ui-style'
 
 interface Props extends FormFieldProps {
   modificationIds?: number[]
-  selections?: SelectionBase[]
+  selections?: readonly SelectionBase[]
 }
 
 withDefaults(defineProps<Props>(), FORM_FIELD_DEFAULTS)
 
-const model = defineModel<Cto>()
+const model = defineModel<CtoInAssembly>()
 
-const emit = defineEmits<{ (e: 'change', cto: Cto): void }>()
+const emit = defineEmits<{ (e: 'change', cto: CtoInAssembly): void }>()
 
-function change(cto: Cto): void {
+function change(cto: CtoInAssembly): void {
   emit('change', cto)
 }
 

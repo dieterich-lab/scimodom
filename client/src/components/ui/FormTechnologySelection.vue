@@ -34,6 +34,7 @@ const id = useId()
         :id="id"
         :modification-ids="modificationIds"
         :organism-id="organismId"
+        :assembly-id="assemblyId"
         :selections="selections"
         :markAsError="!!error"
         :ui-style="uiStyle"

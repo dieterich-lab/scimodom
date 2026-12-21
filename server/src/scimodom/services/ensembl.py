@@ -18,6 +18,8 @@ class EnsemblAssemblyClient:
     :param web_service: The web service
     """
 
+    # the provider of the assembly files, as recorded in their manifest
+    PROVIDER: ClassVar[str] = "ensembl"
     TOP_LEVEL_COORD_SYSTEMS: ClassVar[list[str]] = [
         "chromosome",
         "primary_assembly",

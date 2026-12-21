@@ -274,33 +274,10 @@ class Assembly(Base):
         ForeignKey("ncbi_taxa.id"),
         index=True,
     )
-    version: Mapped[str] = mapped_column(
-        String(12), nullable=False
-    )  # current is assembly_version.version_num
-
-    __table_args__ = (
-        UniqueConstraint(name, taxa_id, version, name="uq_assembly_ntv"),
-        CheckConstraint("LENGTH(version) = 12", name="version"),
-    )
 
     inst_taxa: Mapped["Taxa"] = relationship(back_populates="assemblies")
     annotations: Mapped[list["Annotation"]] = relationship(
         back_populates="inst_assembly"
-    )
-
-
-class AssemblyVersion(Base):
-    """Assembly version."""
-
-    __tablename__ = "assembly_version"
-
-    version_num: Mapped[str] = mapped_column(String(12), primary_key=True)
-
-    __table_args__ = (
-        CheckConstraint(
-            "LENGTH(version_num) = 12",
-            name="version",
-        ),
     )
 
 
@@ -487,11 +464,11 @@ class ProjectSource(Base):
 
 
 class ProjectSelection(Base):
-    """Association: Project, Modification, Organism, DetectionTechnology.
+    """Association: Project, Modification, Organism, DetectionTechnology, Assembly.
 
     This table defines the combinations of modification, organism,
-    and technology (selections) for which datasets may be added to a
-    project. This is the declaration of what a project may contain,
+    technology, and assembly (selections) for which datasets may be
+    added to a project. This is the declaration of what a project may contain,
     different from Selection, which are added with data records.
     """
 
@@ -513,6 +490,8 @@ class ProjectSelection(Base):
         ForeignKey("technology.id"),
         index=True,
     )
+    # the assembly the datasets of this selection are on
+    assembly_id: Mapped[int] = mapped_column(ForeignKey("assembly.id"), index=True)
 
     __table_args__ = (
         Index(
@@ -521,6 +500,7 @@ class ProjectSelection(Base):
             "modification_id",
             "organism_id",
             "technology_id",
+            "assembly_id",
             unique=True,
         ),
     )

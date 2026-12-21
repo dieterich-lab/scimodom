@@ -2,6 +2,7 @@
 
 import click
 from flask import Blueprint
+from sqlalchemy.exc import NoResultFound
 
 from scimodom.cli.helpers import (
     audited,
@@ -14,10 +15,8 @@ from scimodom.services.administration.assembly.provision import (
     AssemblyProvisioningError,
     get_assembly_provisioning_service,
 )
-from scimodom.services.assembly import (
-    AssemblyNotFoundError,
-    get_assembly_service,
-)
+from scimodom.services.annotation import get_annotation_service
+from scimodom.services.assembly import get_assembly_service
 
 assembly_cli = Blueprint("assembly", __name__)
 
@@ -47,6 +46,12 @@ EPILOG = f"Consult {DOCS_URL}#assembly-and-annotation"
     required=True,
     help="Ensembl archive",
 )
+@click.option(
+    "--alt-name",
+    type=click.STRING,
+    required=False,
+    help="Alternative assembly name, e.g. hg38",
+)
 @click.argument(
     "taxa-id",
     type=click.INT,
@@ -57,17 +62,20 @@ def add_assembly(
     traceback: bool,
     release: int,
     archive: str,
+    alt_name: str | None,
     taxa_id: int,
 ):
-    """Provision assemblies.
+    """Provision an assembly.
 
-    Set up all assemblies for TAXA_ID. For the current one,
-    prepare the reference sequences and chromosomes; for
-    all other assemblies, download chain files.
+    Set up the assembly of the Ensembl RELEASE for TAXA_ID: prepare
+    the reference sequences and chromosomes, then download the chain
+    files from the other assemblies Ensembl maps onto it (if served).
 
     The snapshot to install from Ensembl is determined by
     RELEASE and ARCHIVE. The release is validated against
     the archive, and is recorded in the assembly manifest.
+    No assembly is "current": add an annotation to it to accept
+    records, cf. `flask annotation add`.
     """
     provisioning_service = get_assembly_provisioning_service()
 
@@ -76,17 +84,16 @@ def add_assembly(
             taxa_id,
             release=release,
             archive=archive,
+            alt_name=alt_name,
         )
-    except AssemblyNotFoundError as exc:
-        raise CliResponseException(
-            f"No current assembly for taxon '{taxa_id}'",
-        ) from exc
+    except NoResultFound as exc:
+        raise CliResponseException(f"No such taxon '{taxa_id}'") from exc
 
     click.secho(
-        f"Provisioning assembly '{plan.assembly_name}' for "
-        f"taxon '{plan.taxa_id}' from "
-        f"Ensembl release {plan.release} ({plan.archive}). "
-        "This will take a few minutes to download data...",
+        f"Provisioning assembly '{plan.assembly_name}' for taxon "
+        f"'{plan.taxa_id}' from Ensembl release {plan.release} ({plan.archive}). "
+        "Files already in place are kept; downloading the others will take "
+        "a few minutes...",
         fg="yellow",
     )
     confirm("Continue?", skip=yes)
@@ -97,19 +104,79 @@ def add_assembly(
         raise CliResponseException(str(exc)) from exc
 
     click.secho(
-        f"   ... done with current assembly '{result.current_assembly_name}'.",
+        f"   ... done with assembly '{result.assembly_name}'.",
         fg="green",
     )
     for name in result.added:
-        click.secho(f"   ... done with {name}.", fg="green")
+        click.secho(f"   ... done with chain from {name}.", fg="green")
+    for name in result.missing:
+        click.secho(f"   ... no chain from {name} (not served).", fg="yellow")
     if result.failed:
         for name, exc in result.failed.items():
-            click.secho(f"Failed to provision {name}. {exc}", fg="red")
+            click.secho(f"Failed to provision chain from {name}. {exc}", fg="red")
         raise CliResponseException(
-            f"Provisioning failed for {len(result.failed)} assembly(ies). "
+            f"Provisioning failed for {len(result.failed)} chain(s). "
             "Run the command again to retry."
         )
     click.secho("   ... done.", fg="green")
+    click.secho(
+        f"Records can be added to '{result.assembly_name}' once it has a current "
+        "annotation for their source, cf. `flask annotation add` and "
+        "`flask assembly list`.",
+        fg="yellow",
+    )
+
+
+@assembly_cli.cli.command(
+    "list",
+    epilog=EPILOG,
+)
+@register_cli_errors
+@click.option("--traceback", is_flag=True, help="Show traceback")
+@click.argument(
+    "taxa-id",
+    type=click.INT,
+    required=False,
+)
+def list_assemblies(traceback: bool, taxa_id: int | None):
+    """List assemblies.
+
+    For each assembly (of TAXA_ID, if given): the release its files
+    come from, and its current annotations, by source. Records can be
+    added to an assembly once it has a current annotation for their
+    source: an assembly without any is not offered for new projects
+    (GET /catalogs/annotations lists current annotations only).
+    """
+    assemblies = get_assembly_service().get_assemblies(taxa_id)
+    if not assemblies:
+        click.secho("No assemblies.", fg="yellow")
+        return
+    current: dict[int, list[str]] = {}
+    for annotation in get_annotation_service().get_annotations(taxa_id):
+        current.setdefault(annotation["assembly_id"], []).append(
+            f"{annotation['source']} {annotation['release']}"
+        )
+    for assembly in assemblies:
+        name = assembly["name"]
+        if assembly["alt_name"]:
+            name = f"{name} ({assembly['alt_name']})"
+        source = assembly["source"]
+        files = (
+            f"{source['provider']} {source['release']} ({source['archive']})"
+            if source
+            else "not recorded"
+        )
+        annotations = current.get(assembly["id"], [])
+        listed = (
+            ", ".join(annotations)
+            if annotations
+            else "none (not offered for new projects)"
+        )
+        click.secho(
+            f"{name}, taxon {assembly['taxa_id']}: files {files}; "
+            f"current annotations: {listed}",
+            fg="green" if source and annotations else "yellow",
+        )
 
 
 @assembly_cli.cli.command(
@@ -136,25 +203,45 @@ def add_assembly(
     required=True,
     help="Ensembl archive",
 )
+@click.option(
+    "--assembly",
+    "assembly_name",
+    type=click.STRING,
+    required=True,
+    help="Assembly name, e.g. GRCh38",
+)
 @click.argument(
     "taxa-id",
     type=click.INT,
     help="Must reference a valid NCBI taxon",
 )
 def migrate_manifest(
-    yes: bool, traceback: bool, release: int, archive: str, taxa_id: int
+    yes: bool,
+    traceback: bool,
+    release: int,
+    archive: str,
+    assembly_name: str,
+    taxa_id: int,
 ):
     """Write the assembly manifest of an existing installation.
 
     For assemblies created before the manifest superseded 'info.json'
-    and 'release.json'. Nothing is downloaded and the current assembly
-    is not touched: the manifest is written from the files already on
-    the system. The legacy files are left in place.
+    and 'release.json'. Nothing is downloaded: the manifest is written
+    from the files already on the system. The legacy files are left
+    in place.
     """
     assembly_service = get_assembly_service()
+    try:
+        assembly = assembly_service.get_by_name(assembly_name)
+    except NoResultFound:
+        assembly = None
+    if assembly is None or assembly.taxa_id != taxa_id:
+        raise CliResponseException(
+            f"No assembly '{assembly_name}' for taxon '{taxa_id}'"
+        )
 
     click.secho(
-        f"Writing the assembly manifest for taxon '{taxa_id}', recording "
+        f"Writing the manifest of '{assembly_name}' (taxon '{taxa_id}'), recording "
         f"Ensembl release {release} ({archive}) as the source of the existing "
         "reference files...",
         fg="yellow",
@@ -167,18 +254,14 @@ def migrate_manifest(
     confirm("Continue?", skip=yes)
 
     try:
-        path = assembly_service.migrate_manifest(taxa_id, release, archive)
-    except AssemblyNotFoundError as exc:
-        raise CliResponseException(
-            f"No current assembly for taxon '{taxa_id}'",
-        ) from exc
+        path = assembly_service.migrate_manifest(assembly, release, archive)
     except FileNotFoundError as exc:
         raise CliResponseException(
-            f"No legacy assembly files for taxon '{taxa_id}'. {exc}"
+            f"No legacy assembly files for '{assembly_name}'. {exc}"
         ) from exc
     except FileExistsError as exc:
         raise CliResponseException(
-            f"A manifest already exists for taxon '{taxa_id}'. {exc}"
+            f"A manifest already exists for '{assembly_name}'. {exc}"
         ) from exc
 
     click.secho(f"   ... done. Wrote '{path}'.", fg="green")

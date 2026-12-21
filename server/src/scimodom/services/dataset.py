@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from scimodom.database.buffer import InsertBuffer
 from scimodom.database.database import get_session
 from scimodom.database.models import (
+    Assembly,
     Data,
     DataAnnotation,
     Dataset,
@@ -124,6 +125,8 @@ class DatasetService:
                 Taxa.short_name.label("taxa_short_name"),
                 Taxa.id.label("taxa_id"),
                 Organism.cto,
+                Assembly.id.label("assembly_id"),
+                Assembly.name.label("assembly_name"),
             )
             .join_from(Dataset, DatasetModificationAssociation, Dataset.associations)
             .join_from(
@@ -135,6 +138,7 @@ class DatasetService:
             .join_from(Dataset, DetectionTechnology, Dataset.inst_technology)
             .join_from(Dataset, Organism, Dataset.inst_organism)
             .join_from(Organism, Taxa, Organism.inst_taxa)
+            .join_from(Dataset, Assembly, Dataset.inst_assembly)
         )
         if user is not None:
             query = (
@@ -283,12 +287,12 @@ class DatasetService:
                         modification_id,
                         context.organism_id,
                         context.technology_id,
-                        context.data_assembly_id,
+                        context.assembly_id,
                     )
                     for modification_id in context.modification_ids
                 ]
                 self._annotation_service.annotate_data(
-                    taxa_id=context.taxa_id,
+                    assembly_id=context.assembly_id,
                     annotation_source=context.annotation_source,
                     dataset_id=context.dataset_id,
                     selection_ids=selection_ids,
@@ -311,7 +315,7 @@ class DatasetService:
                 project_id=context.project_id,
                 organism_id=context.organism_id,
                 technology_id=context.technology_id,
-                assembly_id=context.data_assembly_id,
+                assembly_id=context.assembly_id,
                 title=context.title,
                 date_added=datetime.now(timezone.utc),
                 modification_type=header["modification_type"],

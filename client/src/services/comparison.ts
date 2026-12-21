@@ -9,7 +9,6 @@ interface ComparisonParams {
   uploadName?: string
   strandAware: boolean
   euf?: boolean
-  taxaId?: number
 }
 
 interface SubtractRecord extends EufRecord {}

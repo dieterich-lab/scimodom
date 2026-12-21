@@ -13,6 +13,7 @@ function annotation(overrides: Partial<Annotation> = {}): Annotation {
     assembly_name: 'GRCh38',
     taxa_id: 9606,
     taxa_name: 'Homo sapiens',
+    state: 'live',
     ...overrides
   }
 }

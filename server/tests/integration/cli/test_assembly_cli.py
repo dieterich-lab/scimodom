@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 from flask import Flask
+from sqlalchemy import select
 
 from scimodom.database.models import Assembly
 from scimodom.cli.assembly import assembly_cli
@@ -80,7 +81,11 @@ def test_add_assembly(Session, tmp_path, test_runner, setup, mock_services):
     assert result.exit_code == 0
 
     with Session() as session:
-        assert session.query(Assembly).count() == 6
+        # the fixture's assemblies: GRCh38 (id 1) gets its files; chains
+        # are files stored with their target, the assemblies they come
+        # from get no record
+        names = session.scalars(select(Assembly.name).order_by(Assembly.id)).all()
+        assert names == ["GRCh38", "GRCm38", "GRCh37"]
 
     d = tmp_path / "t_data" / FileService.ASSEMBLY_DEST / "Homo_sapiens"
     for assembly in ["GRCh37", "NCBI34", "NCBI35", "NCBI36"]:

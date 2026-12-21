@@ -14,13 +14,12 @@ import FormTempFileUploader from '@/components/ui/FormTempFileUploader.vue'
 import FormRnaTypeSelect from '@/components/ui/FormRnaTypeSelect.vue'
 import FormMultiModificationTypeSelection from '@/components/ui/FormMultiModificationTypeSelection.vue'
 import FormCtoSelection from '@/components/ui/FormCtoSelection.vue'
-import FormAssemblySelect from '@/components/ui/FormAssemblySelect.vue'
 import FormTechnologySelection from '@/components/ui/FormTechnologySelection.vue'
 
 import { type Project } from '@/services/project'
 import {
   type ModificationType,
-  type Cto,
+  type CtoInAssembly,
   type Technology,
   type ProjectSelection,
   getProjectSelections
@@ -28,7 +27,6 @@ import {
 
 import { type DatasetPostRequest, postDataset } from '@/services/management'
 import { type RnaType } from '@/services/rna-type'
-import { type Assembly } from '@/services/assembly'
 import { allDatasetsCache } from '@/services/dataset'
 import { trashRequestErrors } from '@/services/API'
 
@@ -40,8 +38,8 @@ let activeProjectRequest = Symbol()
 
 const message = ref<string>()
 const rnaTypeRef = ref<RnaType>()
-const ctoRef = ref<Cto>()
-const assemblyRef = ref<Assembly>()
+// the organism of a project selection, with its assembly
+const ctoRef = ref<CtoInAssembly>()
 const technologyRef = ref<Technology>()
 
 const loading = ref(false)
@@ -67,9 +65,10 @@ const validationSchema = object({
     .required('Organism is required!')
     .typeError('Organism ID must be a number!')
     .transform((_, val) => (val !== '' ? Number(val) : null)),
+  // set with the organism
   assembly_id: number()
     .integer()
-    .required('Assembly is required!')
+    .required('Organism is required!')
     .typeError('Assembly ID must be a number!')
     .transform((_, val) => (val !== '' ? Number(val) : null)),
   technology_id: number()
@@ -154,7 +153,6 @@ const dropForm = () => {
 function resetSelectionFields() {
   modificationTypes.value = []
   ctoRef.value = undefined
-  assemblyRef.value = undefined
   technologyRef.value = undefined
   resetField('modification_id')
   resetField('organism_id')
@@ -170,24 +168,16 @@ function selectRnaType(rnaType: RnaType) {
 function selectModificationTypes(data: ModificationType[]) {
   modification_id.value = data.map((x) => x.modification_id)
   ctoRef.value = undefined
-  assemblyRef.value = undefined
   technologyRef.value = undefined
   resetField('organism_id')
   resetField('assembly_id')
   resetField('technology_id')
 }
 
-function selectOrganism(data: Cto) {
+function selectOrganism(data: CtoInAssembly) {
   ctoRef.value = data
-  assemblyRef.value = undefined
   organism_id.value = data.organism_id
-  technologyRef.value = undefined
-  resetField('assembly_id')
-  resetField('technology_id')
-}
-
-function selectAssembly(data: Assembly) {
-  assembly_id.value = data.id
+  assembly_id.value = data.assembly.id
   technologyRef.value = undefined
   resetField('technology_id')
 }
@@ -248,27 +238,19 @@ function selectTechnology(data: Technology) {
           v-model="ctoRef"
           :modification-ids="modification_id"
           :selections="projectSelections"
-          :error="errors.organism_id"
+          :error="errors.organism_id ?? errors.assembly_id"
           @change="selectOrganism"
-        />
-
-        <FormAssemblySelect
-          v-model="assemblyRef"
-          :taxa-id="ctoRef?.taxa_id"
-          :error="errors.assembly_id"
-          @change="selectAssembly"
         />
 
         <FormTechnologySelection
           v-model="technologyRef"
           :modification-ids="modification_id"
           :organism-id="organism_id"
+          :assembly-id="assembly_id"
           :selections="projectSelections"
           :error="errors.technology_id"
           @change="selectTechnology"
         />
-
-        <div />
       </div>
       <div v-if="message" class="flex m-4 justify-center">
         <Message severity="error" :closable="false">{{ message }}</Message>
@@ -278,8 +260,8 @@ function selectTechnology(data: Technology) {
         <Button label="Cancel" size="large" severity="danger" @click="dropForm" />
       </div>
       <div class="flex justify-center italic mt-4">
-        Do not refresh the page during upload! This may take a few minutes, as we validate,
-        annotate, and eventually lift over your data...
+        Do not refresh the page during upload! This may take a few minutes, as we validate and
+        annotate your data...
       </div>
       <div class="flex justify-center italic">
         You will be redirected to the main page upon successful upload.

@@ -5,11 +5,6 @@ from typing import Any, ClassVar
 
 from scimodom.database.database import Base, get_session
 from scimodom.database.models import (
-    Annotation,
-    AnnotationRelease,
-    Assembly,
-    AssemblyVersion,
-    CurrentAnnotation,
     DetectionMethod,
     Modomics,
     RNAType,
@@ -17,7 +12,7 @@ from scimodom.database.models import (
     Taxonomy,
 )
 from scimodom.services.file import FileService, get_file_service
-from sqlalchemy import Column, func, select
+from sqlalchemy import Column
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session
 
@@ -36,15 +31,12 @@ class SetupService:
         "modomics.csv": Modomics,
         "taxonomy.csv": Taxonomy,
         "ncbi_taxa.csv": Taxa,
-        "assembly.csv": Assembly,
-        "assembly_version.csv": AssemblyVersion,
-        "annotation_release.csv": AnnotationRelease,
-        "annotation.csv": Annotation,
         "method.csv": DetectionMethod,
     }
     # NOTE: the order is load-bearing, cf. upsert_all. A table must come
-    # after the tables it references: annotation references assembly and
-    # annotation_release.
+    # after the tables it references: ncbi_taxa references taxonomy.
+    # Assemblies and annotations are not seed data: they are added by
+    # command, with their files, cf. `flask assembly add`.
 
     def __init__(self, session: Session, file_service: FileService) -> None:
         self._session = session
@@ -83,41 +75,6 @@ class SetupService:
             logger.warning(f"No data found in {file_name}, nothing to update.")
             return
         self._bulk_upsert(model, records)
-        if model is Annotation:
-            self._add_current_annotations()
-
-    def _add_current_annotations(self) -> None:
-        # TEMPORARY, until annotations are added by command: the only
-        # annotation of an assembly and source becomes current, unless
-        # the assembly already has a current annotation for this source
-        single = (
-            select(Annotation.assembly_id, Annotation.source, func.min(Annotation.id))
-            .group_by(Annotation.assembly_id, Annotation.source)
-            .having(func.count() == 1)
-        )
-        current = {
-            (row.assembly_id, row.source)
-            for row in self._session.execute(select(CurrentAnnotation)).scalars().all()
-        }
-        try:
-            for assembly_id, source, annotation_id in self._session.execute(single):
-                if (assembly_id, source) in current:
-                    continue
-                self._session.add(
-                    CurrentAnnotation(
-                        assembly_id=assembly_id,
-                        source=source,
-                        annotation_id=annotation_id,
-                    )
-                )
-                logger.info(
-                    f"Annotation '{annotation_id}' is the current {source} "
-                    f"annotation of assembly '{assembly_id}'."
-                )
-            self._session.commit()
-        except Exception:
-            self._session.rollback()
-            raise
 
     @staticmethod
     def _convert(column: Column, value: str | None) -> Any:
@@ -134,7 +91,7 @@ class SetupService:
             # empty file, or none of the columns is a column of the table
             msg = f"TABLE {model.__tablename__} has no valid columns."
             raise Exception(msg)
-        if len(columns) == 1 and name != "AssemblyVersion":
+        if len(columns) == 1:
             msg = (
                 f"Only {columns[0]} found in TABLE. At least id "
                 f"and one other column are required."

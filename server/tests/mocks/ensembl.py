@@ -29,6 +29,7 @@ class MockEnsemblClient:
     (release) is given, the request fails like an unknown URL would.
     """
 
+    PROVIDER = EnsemblAssemblyClient.PROVIDER
     get_organism_url_name = staticmethod(EnsemblAssemblyClient.get_organism_url_name)
     get_coord_system_version = staticmethod(
         EnsemblAssemblyClient.get_coord_system_version

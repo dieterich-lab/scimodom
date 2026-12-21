@@ -1,4 +1,4 @@
 import { expectTypeOf } from 'vitest'
-import { type Assembly, getAssembliesByTaxaId } from '@/services/assembly'
+import { type AssemblyRef } from '@/services/assembly'
 
-expectTypeOf(getAssembliesByTaxaId).returns.resolves.toEqualTypeOf<Assembly[]>()
+expectTypeOf<AssemblyRef>().toEqualTypeOf<{ id: number; name: string }>()

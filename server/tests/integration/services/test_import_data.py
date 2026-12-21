@@ -293,7 +293,11 @@ def _get_dataset_service(session, tmp_path):
         annotation_service=annotation_service,
         file_service=file_service,
         validator_service=validator_service,
-        selection_service=SelectionService(session, gene_service=gene_service),
+        selection_service=SelectionService(
+            session,
+            gene_service=gene_service,
+            assembly_service=assembly_service,
+        ),
     )
 
 

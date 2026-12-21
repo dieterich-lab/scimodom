@@ -87,7 +87,7 @@ class ByKeyCache<KEY, VALUE> extends DependentCache<VALUE[], Map<KEY, VALUE>> {
   }
 }
 
-class GroupedCache<GROUPED_VALUES, RAW_VALUES extends GROUPED_VALUES, KEY> extends DependentCache<
+class GroupedCache<GROUPED_VALUES, RAW_VALUES, KEY> extends DependentCache<
   RAW_VALUES[],
   GROUPED_VALUES[]
 > {

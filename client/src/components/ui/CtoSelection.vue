@@ -2,21 +2,24 @@
 import { ref, watch } from 'vue'
 import CascadeSelect, { type CascadeSelectChangeEvent } from 'primevue/cascadeselect'
 import {
-  type Cto,
+  type CtoInAssembly,
   type SelectionBase,
-  getCtos,
-  getCtosByModificationIds,
+  getCtosInAssembly,
+  getCtosInAssemblyByModificationIds,
   resolveSelections
 } from '@/services/selection'
 import { type CascadeItem, getOptionsForPrimvueCascadeSelect } from '@/utils/primevue'
+import { formatCtoInAssembly, formatTaxaInAssembly } from '@/utils/assembly'
 
+// a cto with records on two assemblies is two choices, grouped by
+// organism and assembly, e.g. "H. sapiens (GRCh38)"
 const props = withDefaults(
   defineProps<{
     placeholder?: string
     error?: string
     modificationIds?: number[]
     // choose from these selections (e.g. of a project) instead of all selections
-    selections?: SelectionBase[]
+    selections?: readonly SelectionBase[]
     cls?: string
     disabled?: boolean
   }>(),
@@ -26,27 +29,24 @@ const props = withDefaults(
   }
 )
 
-const model = defineModel<Cto>()
+const model = defineModel<CtoInAssembly>()
 
 const emit = defineEmits<{
-  (e: 'change', cto: Cto): void
+  (e: 'change', cto: CtoInAssembly): void
 }>()
 
-const options = ref<CascadeItem<Cto>[]>([])
+const options = ref<CascadeItem<CtoInAssembly>[]>([])
 
 watch(
   () => [props.modificationIds, props.selections],
   () => {
     resolveSelections(props.selections).then((available) => {
       const ctos = props.modificationIds
-        ? getCtosByModificationIds(available, props.modificationIds)
-        : getCtos(available)
-      const rawOptions = ctos.map((x) => {
-        return { ...x, kingdom: x.kingdom ? x.kingdom : x.domain }
-      })
-      options.value = getOptionsForPrimvueCascadeSelect(rawOptions, [
-        'kingdom',
-        'taxa_short_name',
+        ? getCtosInAssemblyByModificationIds(available, props.modificationIds)
+        : getCtosInAssembly(available)
+      options.value = getOptionsForPrimvueCascadeSelect(ctos, [
+        (x) => (x.kingdom ? x.kingdom : x.domain),
+        formatTaxaInAssembly,
         'cto'
       ])
     })
@@ -73,5 +73,10 @@ function change(data: CascadeSelectChangeEvent) {
     :ptOptions="{ mergeProps: true }"
     :class="cls"
     :disabled="disabled"
-  />
+  >
+    <!-- the cto alone is ambiguous once chosen: show its organism and assembly -->
+    <template #value="{ value, placeholder: text }">
+      {{ value ? formatCtoInAssembly(value) : text }}
+    </template>
+  </CascadeSelect>
 </template>

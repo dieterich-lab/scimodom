@@ -1,6 +1,12 @@
 import { test, expect, vi, beforeEach } from 'vitest'
-import { type Annotation, annotationCache, getEnsemblBrowseUrl } from '@/services/annotation'
+import {
+  type Annotation,
+  annotationCache,
+  getAnnotations,
+  getEnsemblBrowseUrl
+} from '@/services/annotation'
 import { HTTP, RequestError, trashRequestErrors } from '@/services/API'
+import { type DialogStateStore } from '@/stores/DialogState'
 import { type AxiosResponse } from 'axios'
 
 vi.mock('@/services/API', async (importOriginal) => ({
@@ -9,6 +15,7 @@ vi.mock('@/services/API', async (importOriginal) => ({
 }))
 
 const mockedGet = vi.mocked(HTTP.get)
+const dialogState = {} as DialogStateStore
 
 const HUMAN: Annotation = {
   id: 1,
@@ -19,7 +26,8 @@ const HUMAN: Annotation = {
   assembly_id: 1,
   assembly_name: 'GRCh38',
   taxa_id: 9606,
-  taxa_name: 'Homo sapiens'
+  taxa_name: 'Homo sapiens',
+  state: 'live'
 }
 
 const HUMAN_TRNA: Annotation = {
@@ -29,6 +37,16 @@ const HUMAN_TRNA: Annotation = {
   release: '19',
   archive: null,
   browse_url: null
+}
+
+const HUMAN_GRCH37: Annotation = {
+  ...HUMAN,
+  id: 4,
+  release: '75',
+  archive: 'feb2014',
+  browse_url: 'https://feb2014.archive.ensembl.org/Homo_sapiens',
+  assembly_id: 3,
+  assembly_name: 'GRCh37'
 }
 
 const MOUSE: Annotation = {
@@ -48,10 +66,25 @@ beforeEach(() => {
   annotationCache.getData(true)
 })
 
-test('annotationCache calls /catalogs/annotations', async () => {
+test('annotationCache holds the live annotations', async () => {
+  // those of the datasets
   const data = await annotationCache.getData(true)
-  expect(mockedGet).toHaveBeenCalledWith('/catalogs/annotations')
+  expect(mockedGet).toHaveBeenCalledWith('/catalogs/annotations', {
+    params: { state: 'live' }
+  })
   expect(data).toEqual([HUMAN, HUMAN_TRNA, MOUSE])
+})
+
+test('getAnnotations is not cached and passes its filters', async () => {
+  // e.g. the assemblies of a taxon available for an RNA type
+  const ready: Annotation = { ...HUMAN_GRCH37, state: 'ready' }
+  mockedGet.mockClear()
+  mockedGet.mockResolvedValue({ status: 200, data: [HUMAN, ready] } as AxiosResponse)
+  const params = { taxaId: 9606, rnaType: 'WTS' }
+  expect(await getAnnotations(params, dialogState)).toEqual([HUMAN, ready])
+  expect(await getAnnotations(params, dialogState)).toEqual([HUMAN, ready])
+  expect(mockedGet).toHaveBeenCalledTimes(2)
+  expect(mockedGet).toHaveBeenCalledWith('/catalogs/annotations', { params })
 })
 
 test('annotationCache fetches once and is then served from memory', async () => {
@@ -64,8 +97,12 @@ test('annotationCache fetches once and is then served from memory', async () => 
 
 test('getEnsemblBrowseUrl returns the url the server built', async () => {
   // no archive and no release is spelled out in the client
-  expect(await getEnsemblBrowseUrl(9606)).toBe('https://jul2023.archive.ensembl.org/Homo_sapiens')
-  expect(await getEnsemblBrowseUrl(10090)).toBe('https://jul2023.archive.ensembl.org/Mus_musculus')
+  expect(await getEnsemblBrowseUrl('GRCh38')).toBe(
+    'https://jul2023.archive.ensembl.org/Homo_sapiens'
+  )
+  expect(await getEnsemblBrowseUrl('GRCm39')).toBe(
+    'https://jul2023.archive.ensembl.org/Mus_musculus'
+  )
 })
 
 test('getEnsemblBrowseUrl ignores another source of the same organism', async () => {
@@ -73,11 +110,11 @@ test('getEnsemblBrowseUrl ignores another source of the same organism', async ()
   // answers for an Ensembl page
   mockedGet.mockResolvedValue({ status: 200, data: [HUMAN_TRNA] } as AxiosResponse)
   await annotationCache.getData(true)
-  expect(await getEnsemblBrowseUrl(9606)).toBeNull()
+  expect(await getEnsemblBrowseUrl('GRCh38')).toBeNull()
 })
 
 test('getEnsemblBrowseUrl returns null for an organism without an annotation', async () => {
-  expect(await getEnsemblBrowseUrl(7227)).toBeNull()
+  expect(await getEnsemblBrowseUrl('BDGP6.46')).toBeNull()
 })
 
 test('getEnsemblBrowseUrl follows the installed release', async () => {
@@ -95,7 +132,9 @@ test('getEnsemblBrowseUrl follows the installed release', async () => {
     ]
   } as AxiosResponse)
   await annotationCache.getData(true)
-  expect(await getEnsemblBrowseUrl(9606)).toBe('https://may2024.archive.ensembl.org/Homo_sapiens')
+  expect(await getEnsemblBrowseUrl('GRCh38')).toBe(
+    'https://may2024.archive.ensembl.org/Homo_sapiens'
+  )
 })
 
 test('a failure is a RequestError, which trashRequestErrors swallows', async () => {
@@ -106,4 +145,16 @@ test('a failure is a RequestError, which trashRequestErrors swallows', async () 
   await expect(
     annotationCache.getData(true).catch((e) => trashRequestErrors(e))
   ).resolves.toBeUndefined()
+})
+
+test('getEnsemblBrowseUrl is that of the assembly', async () => {
+  // two assemblies of an organism, each with its current annotation
+  mockedGet.mockResolvedValue({ status: 200, data: [HUMAN, HUMAN_GRCH37] } as AxiosResponse)
+  await annotationCache.getData(true)
+  expect(await getEnsemblBrowseUrl('GRCh38')).toBe(
+    'https://jul2023.archive.ensembl.org/Homo_sapiens'
+  )
+  expect(await getEnsemblBrowseUrl('GRCh37')).toBe(
+    'https://feb2014.archive.ensembl.org/Homo_sapiens'
+  )
 })

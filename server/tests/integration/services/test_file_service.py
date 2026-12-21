@@ -70,14 +70,12 @@ def assembly_files(tmp_path, assembly_dir):
 
 def test_get_annotation_dir(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
-    assert service.get_annotation_dir(9606) == Path(
+    assert service.get_annotation_dir(9606, "GRCh38") == Path(
         tmp_path, "t_data", "annotation", "Homo_sapiens", "GRCh38"
     )
 
 
-def test_get_annotation_dir_explicit_assembly(Session, tmp_path, setup):
-    # an explicit assembly name is used as given, and is not resolved
-    # from the current assembly version
+def test_get_annotation_dir_other_assembly(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
     assert service.get_annotation_dir(9606, assembly_name="GRCh37") == Path(
         tmp_path, "t_data", "annotation", "Homo_sapiens", "GRCh37"
@@ -86,7 +84,7 @@ def test_get_annotation_dir_explicit_assembly(Session, tmp_path, setup):
 
 def test_get_annotation_release_dir(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
-    assert service.get_annotation_release_dir(9606, "ensembl", 110) == Path(
+    assert service.get_annotation_release_dir(9606, "ensembl", 110, "GRCh38") == Path(
         tmp_path, "t_data", "annotation", "Homo_sapiens", "GRCh38", "ensembl", "110"
     )
 
@@ -96,13 +94,13 @@ def test_get_annotation_release_dir_differs_by_source(Session, tmp_path, setup):
     # annotations differing only by source must not share a directory
     service = _get_file_service(Session, tmp_path)
     assert service.get_annotation_release_dir(
-        9606, "ensembl", 110
-    ) != service.get_annotation_release_dir(9606, "gtrnadb", 110)
+        9606, "ensembl", 110, "GRCh38"
+    ) != service.get_annotation_release_dir(9606, "gtrnadb", 110, "GRCh38")
 
 
 def test_create_annotation_release_dir(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
-    path = service.create_annotation_release_dir(9606, "ensembl", 110)
+    path = service.create_annotation_release_dir(9606, "ensembl", 110, "GRCh38")
     assert path.is_dir()
     assert path == Path(
         tmp_path, "t_data", "annotation", "Homo_sapiens", "GRCh38", "ensembl", "110"
@@ -112,20 +110,20 @@ def test_create_annotation_release_dir(Session, tmp_path, setup):
 
 def test_create_annotation_release_dir_exists(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
-    service.create_annotation_release_dir(9606, "ensembl", 110)
+    service.create_annotation_release_dir(9606, "ensembl", 110, "GRCh38")
     with pytest.raises(FileExistsError):
-        service.create_annotation_release_dir(9606, "ensembl", 110)
+        service.create_annotation_release_dir(9606, "ensembl", 110, "GRCh38")
 
 
 def test_annotation_targets_file_is_not_below_release(Session, tmp_path, setup):
     # miRNA and RBP files belong to the assembly, not to an annotation
     # release: they stay directly below the annotation directory, cf. #146
     service = _get_file_service(Session, tmp_path)
-    annotation_dir = service.get_annotation_dir(9606)
+    annotation_dir = service.get_annotation_dir(9606, "GRCh38")
     annotation_dir.mkdir(parents=True, exist_ok=True)
     Path(annotation_dir, TargetsFileType.MIRNA.value()).write_text("mirna\n")
     with service.open_annotation_targets_file(
-        9606, TargetsFileType.MIRNA, chrom="1"
+        9606, "GRCh38", TargetsFileType.MIRNA, chrom="1"
     ) as fh:
         assert fh.read() == "mirna\n"
 
@@ -338,7 +336,9 @@ def test_project_files(Session, tmp_path):
 def test_get_assembly_file_path_for_common(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
     for file_type in AssemblyFileType.common():
-        assert service.get_assembly_file_path(9606, file_type) == Path(
+        assert service.get_assembly_file_path(
+            9606, file_type, assembly_name="GRCh38"
+        ) == Path(
             tmp_path, "t_data", "assembly", "Homo_sapiens", "GRCh38", file_type.value
         )
 
@@ -362,6 +362,7 @@ def test_get_assembly_file_path_for_chain(Session, tmp_path, setup):
         9606,
         AssemblyFileType.CHAIN,
         assembly_name="GRCh37",
+        target_assembly_name="GRCh38",
     ) == _chain_path(tmp_path, "GRCh38", "GRCh37", "GRCh38")
 
 
@@ -381,23 +382,32 @@ def test_get_assembly_file_path_for_chain_no_fallback(Session, tmp_path, setup):
     former.touch()
     service = _get_file_service(Session, tmp_path)
     path = service.get_assembly_file_path(
-        9606, AssemblyFileType.CHAIN, assembly_name="GRCh37"
+        9606,
+        AssemblyFileType.CHAIN,
+        assembly_name="GRCh37",
+        target_assembly_name="GRCh38",
     )
     assert path == _chain_path(tmp_path, "GRCh38", "GRCh37", "GRCh38")
-    assert service.check_if_assembly_exists(9606, "GRCh37") is False
+    # nor does it count as files of GRCh37: they are incomplete
+    with pytest.raises(FileExistsError):
+        service.check_if_assembly_exists(9606, "GRCh37")
 
 
-def test_get_assembly_file_path_for_chain_fail(Session, tmp_path, setup):
+def test_get_assembly_file_path_for_chain_fail_target(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
     with pytest.raises(ValueError) as exc:
-        assert service.get_assembly_file_path(9606, AssemblyFileType.CHAIN)
-    assert (str(exc.value)) == "Missing required parameter 'assembly_name'."
+        service.get_assembly_file_path(
+            9606, AssemblyFileType.CHAIN, assembly_name="GRCh37"
+        )
+    assert (str(exc.value)) == "Missing required parameter 'target_assembly_name'."
 
 
 def test_get_assembly_file_path_for_fasta(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
     for file_type in AssemblyFileType.fasta():
-        assert service.get_assembly_file_path(9606, file_type, chrom="1") == Path(
+        assert service.get_assembly_file_path(
+            9606, file_type, assembly_name="GRCh38", chrom="1"
+        ) == Path(
             tmp_path,
             "t_data",
             "assembly",
@@ -410,12 +420,13 @@ def test_get_assembly_file_path_for_fasta(Session, tmp_path, setup):
 def test_get_assembly_file_path_for_fasta_fail(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
     with pytest.raises(ValueError) as exc:
-        assert service.get_assembly_file_path(9606, AssemblyFileType.DNA)
+        assert service.get_assembly_file_path(
+            9606, AssemblyFileType.DNA, assembly_name="GRCh38"
+        )
     assert (str(exc.value)) == "Missing required parameter 'chrom'."
 
 
 def test_get_assembly_file_path_for_common_explicit_assembly(Session, tmp_path, setup):
-    # an explicit assembly name is used as given, whether current or not
     service = _get_file_service(Session, tmp_path)
     for file_type in AssemblyFileType.common():
         assert service.get_assembly_file_path(
@@ -454,7 +465,9 @@ def test_get_assembly_file_path_for_chain_explicit_target(Session, tmp_path, set
 def test_get_assembly_file_path_target_fail(Session, tmp_path, setup, file_type):
     service = _get_file_service(Session, tmp_path)
     with pytest.raises(ValueError) as exc:
-        service.get_assembly_file_path(9606, file_type, target_assembly_name="GRCh37")
+        service.get_assembly_file_path(
+            9606, file_type, assembly_name="GRCh38", target_assembly_name="GRCh37"
+        )
     assert str(exc.value) == (
         "Unexpected parameter 'target_assembly_name' (chain file only)."
     )
@@ -484,9 +497,9 @@ def test_create_and_open_assembly_file_explicit_assembly(
 )
 def test_create_and_open_assembly_file(Session, tmp_path, setup, file_type):
     service = _get_file_service(Session, tmp_path)
-    with service.create_assembly_file(9606, file_type) as fh:
+    with service.create_assembly_file(9606, file_type, "GRCh38") as fh:
         fh.write("info")
-    with service.open_assembly_file(9606, file_type) as fh:
+    with service.open_assembly_file(9606, file_type, "GRCh38") as fh:
         assert fh.read() == "info"
 
 
@@ -496,7 +509,7 @@ def test_create_and_open_assembly_file(Session, tmp_path, setup, file_type):
 def test_create_assembly_file_fail(Session, tmp_path, setup, file_type):
     service = _get_file_service(Session, tmp_path)
     with pytest.raises(NotImplementedError):
-        service.create_assembly_file(9606, file_type)
+        service.create_assembly_file(9606, file_type, "GRCh38")
 
 
 @pytest.mark.parametrize(
@@ -505,12 +518,12 @@ def test_create_assembly_file_fail(Session, tmp_path, setup, file_type):
 def test_open_assembly_file_fail(Session, tmp_path, setup, file_type):
     service = _get_file_service(Session, tmp_path)
     with pytest.raises(NotImplementedError):
-        service.open_assembly_file(9606, file_type)
+        service.open_assembly_file(9606, file_type, "GRCh38")
 
 
 def test_create_chain_file(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
-    with service.create_chain_file(9606, "GRCh37") as fh:
+    with service.create_chain_file(9606, "GRCh37", "GRCh38") as fh:
         fh.write(b"bla")
     path = _chain_path(tmp_path, "GRCh38", "GRCh37", "GRCh38")
     with open(path, "rb") as fh:
@@ -521,14 +534,14 @@ def test_create_chain_file(Session, tmp_path, setup):
 
 def test_delete_chain_file(Session, tmp_path, setup, assembly_files):
     service = _get_file_service(Session, tmp_path)
-    service.delete_chain_file(9606, "GRCh37")
+    service.delete_chain_file(9606, "GRCh37", "GRCh38")
     path = _chain_path(tmp_path, "GRCh38", "GRCh37", "GRCh38")
     assert not path.exists()
     # the directories and the other files are untouched
     assert path.parent.is_dir()
     assert service.check_if_assembly_exists(9606, "GRCh38") is True
     with pytest.raises(FileNotFoundError):
-        service.delete_chain_file(9606, "GRCh37")
+        service.delete_chain_file(9606, "GRCh37", "GRCh38")
 
 
 def test_create_chain_file_explicit_target(Session, tmp_path, setup):
@@ -552,13 +565,13 @@ def test_create_and_index_dna_sequence_file_explicit_assembly(Session, tmp_path,
         assert Path(
             d, file_type.value(organism="Homo_sapiens", assembly="GRCh37", chrom="1")
         ).is_file()
-    # nothing is written for the current assembly
+    # nothing is written for another assembly
     assert not Path(tmp_path, "t_data", "assembly", "Homo_sapiens", "GRCh38").exists()
 
 
 def test_create_dna_sequence_file(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
-    with service.create_dna_sequence_file(9606, "1") as fh:
+    with service.create_dna_sequence_file(9606, "1", "GRCh38") as fh:
         fh.write(b"bla")
     path = Path(
         tmp_path,
@@ -577,7 +590,7 @@ def test_create_dna_sequence_file(Session, tmp_path, setup):
 def test_create_dna_sequence_file_fail(Session, tmp_path, setup):
     service = _get_file_service(Session, tmp_path)
     try:
-        with service.create_dna_sequence_file(9606, "1") as fh:
+        with service.create_dna_sequence_file(9606, "1", "GRCh38") as fh:
             fh.write(b"bla")
             raise Exception
     except Exception:
@@ -599,14 +612,13 @@ def test_create_dna_sequence_file_fail(Session, tmp_path, setup):
 def test_delete_assembly_and_check_if_exists(Session, tmp_path, setup, assembly_files):
     service = _get_file_service(Session, tmp_path)
     assert service.check_if_assembly_exists(9606, "GRCh38") is True
-    assert service.check_if_assembly_exists(9606, "GRCh37") is True
+    # a chain from GRCh37 does not make it exist
+    assert service.check_if_assembly_exists(9606, "GRCh37") is False
     service.delete_assembly(9606, "GRCh38")
     assert service.check_if_assembly_exists(9606, "GRCh38") is False
-    # chain files to GRCh38 are stored with it
-    assert service.check_if_assembly_exists(9606, "GRCh37") is False
 
 
-@pytest.mark.parametrize("name", [None, "GRCh37"])
+@pytest.mark.parametrize("name", ["GRCh38", "GRCh37"])
 def test_check_if_assembly_exists(Session, tmp_path, setup, name):
     service = _get_file_service(Session, tmp_path)
     assert service.check_if_assembly_exists(9606, name) is False
@@ -627,7 +639,7 @@ def test_check_if_assembly_exists_fail_no_chrom(
     Path(d / AssemblyFileType.CHROM.value).unlink()
     service = _get_file_service(Session, tmp_path)
     with pytest.raises(FileExistsError) as exc:
-        service.check_if_assembly_exists(9606)
+        service.check_if_assembly_exists(9606, "GRCh38")
     assert str(exc.value) == "Files exist for assembly 'GRCh38'."
 
 
@@ -643,13 +655,11 @@ def test_check_if_assembly_exists_fail_with_chrom(
     ).unlink()
     service = _get_file_service(Session, tmp_path)
     with pytest.raises(FileExistsError) as exc:
-        service.check_if_assembly_exists(9606)
+        service.check_if_assembly_exists(9606, "GRCh38")
     assert str(exc.value) == "Files exist for assembly 'GRCh38'."
 
 
-def test_check_if_assembly_exists_current_by_name(
-    Session, tmp_path, setup, assembly_files
-):
+def test_check_if_assembly_exists_complete(Session, tmp_path, setup, assembly_files):
     service = _get_file_service(Session, tmp_path)
     assert service.check_if_assembly_exists(9606, "GRCh38") is True
 
@@ -661,7 +671,7 @@ def test_check_if_assembly_exists_blank_chrom_line(
     with open(d / AssemblyFileType.CHROM.value, "a") as fh:
         fh.write("\n\n")
     service = _get_file_service(Session, tmp_path)
-    assert service.check_if_assembly_exists(9606) is True
+    assert service.check_if_assembly_exists(9606, "GRCh38") is True
 
 
 def test_check_if_assembly_exists_reports_missing_files(
@@ -671,7 +681,7 @@ def test_check_if_assembly_exists_reports_missing_files(
     Path(d / AssemblyFileType.MANIFEST.value).unlink()
     service = _get_file_service(Session, tmp_path)
     with pytest.raises(FileExistsError) as exc:
-        service.check_if_assembly_exists(9606)
+        service.check_if_assembly_exists(9606, "GRCh38")
     assert any(AssemblyFileType.MANIFEST.value in n for n in exc.value.__notes__)
 
 

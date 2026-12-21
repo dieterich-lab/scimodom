@@ -24,15 +24,17 @@ from tests.api.test_modification_api import (
     MockBedtoolsService,
 )
 from tests.api.schematise import validate, client_fixture
+from tests.mocks.assembly import get_db_assembly_service
 
 SCHEMA = "modification.yaml"
 
 client = client_fixture(modification_api, MODIFICATION_API_ROUTE)
 
-BY_SELECTION = "modification=1&organism=1&technology=2&rnaType=WTS&taxaId=9606"
-BY_GENE = "by=gene&rnaType=WTS&taxaId=9606&geneName=GENE1"
-SITE = "chrom=1&chromStart=20652450&chromEnd=20652451&strand=-&taxaId=9606"
-TARGET_SITE = "taxaId=9606&chrom=1&chromStart=3284723&chromEnd=3284724&strand=%2B"
+ASSEMBLY = "assembly=GRCh38"
+BY_SELECTION = f"modification=1&organism=1&technology=2&rnaType=WTS&{ASSEMBLY}"
+BY_GENE = f"by=gene&rnaType=WTS&{ASSEMBLY}&geneName=GENE1"
+SITE = f"chrom=1&chromStart=20652450&chromEnd=20652451&strand=-&{ASSEMBLY}"
+TARGET_SITE = f"{ASSEMBLY}&chrom=1&chromStart=3284723&chromEnd=3284724&strand=%2B"
 
 
 @pytest.fixture
@@ -44,7 +46,11 @@ def services(Session, annotation, mocker, dataset, tmp_path):
     )
     mocker.patch(
         "scimodom.api.helpers.validation.get_selection_service",
-        return_value=SelectionService(Session(), gene_service=mocker.Mock()),
+        return_value=SelectionService(
+            Session(),
+            gene_service=mocker.Mock(),
+            assembly_service=get_db_assembly_service(Session()),
+        ),
     )
     data_service = DataService(session=Session())
     gene_service = GeneService(session=Session(), file_service=MockFileService())

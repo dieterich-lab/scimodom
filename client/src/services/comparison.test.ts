@@ -82,8 +82,7 @@ test('comparison forwards all supplied parameters', async () => {
     upload: 'file-abc',
     uploadName: 'my.bed',
     strandAware: false,
-    euf: true,
-    taxaId: 9606
+    euf: true
   }
 
   await intersect(params, dialogState)
@@ -97,8 +96,7 @@ test('comparison forwards all supplied parameters', async () => {
         upload: 'file-abc',
         uploadName: 'my.bed',
         strandAware: false,
-        euf: true,
-        taxaId: 9606
+        euf: true
       }
     })
   )

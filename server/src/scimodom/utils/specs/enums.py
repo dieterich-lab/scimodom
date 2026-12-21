@@ -96,6 +96,17 @@ class AnnotationSource(Enum):
     GTRNADB = "gtrnadb"
 
 
+class AnnotationState(Enum):
+    """State of a current annotation.
+
+    LIVE: it annotates data, i.e. there is a selection on its assembly
+    whose RNA type uses its source. READY: no data yet.
+    """
+
+    LIVE = "live"
+    READY = "ready"
+
+
 class AssemblyFileType(Enum):
     MANIFEST = "manifest.json"
     # superseded by MANIFEST: read by the migration command only,

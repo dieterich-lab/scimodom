@@ -23,6 +23,7 @@ from scimodom.utils.importer.bed_importer import EufImporter
 from scimodom.utils.dtos.bedtools import EufRecord
 from scimodom.utils.specs.euf import EUF_HEADERS
 from scimodom.utils.specs.enums import Strand, AnnotationSource
+from tests.mocks.assembly import get_db_assembly_service
 
 
 class MockFileService:
@@ -86,12 +87,13 @@ class MockAnnotationService:
 
     def annotate_data(
         self,
-        taxa_id: int,
+        assembly_id: int,
         annotation_source: AnnotationSource,
         dataset_id: str,
         selection_ids: list[int],
     ):
         self._annotated = True
+        self._assembly_id = assembly_id
         self._selection_ids = selection_ids
 
 
@@ -108,7 +110,6 @@ class MockValidatorService:
             yield record
 
     def create_import_context(self, importer: EufImporter, **kwargs) -> None:
-        kwargs = {**kwargs, "taxa_id": 9606, "data_assembly_id": 1}
         self._context = _DatasetImportContext(**kwargs)
         self._context.modification_names = {"m6A": {"short_name": "m6A", "id": 1}}
 
@@ -131,7 +132,11 @@ def _get_dataset_service(session):
         annotation_service=MockAnnotationService(),
         file_service=MockFileService(session),
         validator_service=MockValidatorService(),
-        selection_service=SelectionService(session, gene_service=MockGeneService()),
+        selection_service=SelectionService(
+            session,
+            gene_service=MockGeneService(),
+            assembly_service=get_db_assembly_service(session),
+        ),
     )
 
 
@@ -195,6 +200,8 @@ def test_get_datasets(Session, project, dataset):  # noqa
     assert datasets[3]["modification_type"] == "RNA"
     assert datasets[3]["taxa_short_name"] == "H. sapiens"
     assert datasets[3]["cto"] == "Cell type 2"
+    assert datasets[3]["assembly_id"] == 1
+    assert datasets[3]["assembly_name"] == "GRCh38"
     assert "project_title" not in datasets[3]
     assert "project_summary" not in datasets[3]
     assert "doi" not in datasets[3]
@@ -244,6 +251,7 @@ def test_import_dataset(
         assert dataset.project_id == project_id
         assert dataset.technology_id == 1
         assert dataset.organism_id == 1
+        assert dataset.assembly_id == 1
         assert dataset.date_added == datetime(2017, 5, 20, 11, 0, 23)
         assert dataset.modification_type == "RNA"
         assert dataset.sequencing_platform == "Sequencing platform"
@@ -272,6 +280,28 @@ def test_import_dataset(
         assert data[0].score == 1000
 
     assert service._annotation_service._annotated is True
+    assert service._annotation_service._assembly_id == 1
+
+
+def test_import_dataset_other_assembly(Session, selection, project):  # noqa
+    # stored, selected, and annotated on the assembly it was submitted on
+    service = _get_dataset_service(Session())
+    dataset_id = service.import_dataset(
+        StringIO(GOOD_EUF_FILE),
+        source="test",
+        project_id=project[0].id,
+        title="title",
+        assembly_id=3,
+        modification_ids=[1],
+        technology_id=1,
+        organism_id=1,
+        annotation_source=AnnotationSource.ENSEMBL,
+    )
+    with Session() as session:
+        assert session.get_one(Dataset, dataset_id).assembly_id == 3
+        (selection_id,) = service._annotation_service._selection_ids
+        assert session.get_one(Selection, selection_id).assembly_id == 3
+    assert service._annotation_service._assembly_id == 3
 
 
 def _import(service, project_id, **kwargs):

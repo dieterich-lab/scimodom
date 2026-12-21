@@ -207,7 +207,11 @@ components:
           maxLength: 255
         assembly_id:
           type: integer
-          description: Assembly identifier
+          description: >-
+            Assembly identifier: the records are stored on this assembly,
+            which must be that of the file header and have a current
+            annotation for the source of the RNA type (see
+            `GET /catalogs/annotations`)
         modification_id:
           description: One or more modification identifiers
           type: array
@@ -259,6 +263,8 @@ components:
           - taxa_id
           - taxa_short_name
           - tech
+          - assembly_id
+          - assembly_name
         properties:
           basecalling:
             type: string
@@ -321,6 +327,12 @@ components:
           tech:
             type: string
             description: Detection technology used in this dataset
+          assembly_id:
+            type: integer
+            description: Assembly the records are on (*assembly* from euf-specs header)
+          assembly_name:
+            type: string
+            description: Assembly name
     Permission:
       type: object
       required: [write_access]

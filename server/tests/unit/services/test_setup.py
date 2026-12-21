@@ -1,7 +1,7 @@
 from io import StringIO
 
 import pytest
-from sqlalchemy import UniqueConstraint, delete, func, select
+from sqlalchemy import UniqueConstraint
 
 from scimodom.database.models import Annotation, AnnotationRelease, CurrentAnnotation
 from scimodom.services.setup import SetupService
@@ -88,9 +88,6 @@ def test_validate_table_requires_more_than_one_column(Session):
     model = setup.FILE_NAME_TO_DB_TABLE_MAP["taxonomy.csv"]
     with pytest.raises(Exception, match="At least id"):
         setup._validate_table(model, ["id"])
-    # these have a single column
-    model = setup.FILE_NAME_TO_DB_TABLE_MAP["assembly_version.csv"]
-    setup._validate_table(model, ["version_num"])
 
 
 @pytest.mark.parametrize("content", ["", "other,columns\n1,2\n"])
@@ -165,20 +162,9 @@ def test_one_current_annotation_per_assembly_and_source():
     assert key == ["assembly_id", "source"]
 
 
-def test_add_current_annotations(Session, setup):
-    # the only annotation of an assembly and source becomes current;
-    # an existing pointer is kept; with several, none is chosen
-    with Session() as session, session.begin():
-        session.execute(delete(CurrentAnnotation))
-        session.add(Annotation(id=4, release="110", assembly_id=3, source="ensembl"))
-    service = SetupService(Session(), file_service=MockFileService)
-    service._add_current_annotations()
-    with Session() as session:
-        rows = session.execute(
-            select(CurrentAnnotation.assembly_id, CurrentAnnotation.annotation_id)
-        ).all()
-    # assembly 1 has two ensembl annotations (110, 109)
-    assert sorted(rows) == [(2, 2), (3, 4)]
-    service._add_current_annotations()
-    with Session() as session:
-        assert session.scalar(select(func.count()).select_from(CurrentAnnotation)) == 2
+def test_assemblies_and_annotations_are_not_seed_data():
+    # added by command, with their files, cf. flask assembly add
+    tables = {m.__tablename__ for m in SetupService.FILE_NAME_TO_DB_TABLE_MAP.values()}
+    assert tables.isdisjoint(
+        {"assembly", "annotation", "annotation_release", "current_annotation"}
+    )

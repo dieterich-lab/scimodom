@@ -3,7 +3,7 @@ import {
   allDatasetsCache,
   allDatasetsByIdCache,
   myDatasetsCache,
-  getDatasetsByTaxaId,
+  getDatasetsByAssemblyId,
   mayChangeDataset,
   getDatasetCount,
   type Dataset
@@ -45,7 +45,9 @@ const dataset: Dataset[] = [
     tech: 'GLORI',
     taxa_short_name: 'H. sapiens',
     taxa_id: 9606,
-    cto: 'HeLa'
+    cto: 'HeLa',
+    assembly_id: 1,
+    assembly_name: 'GRCh38'
   },
   {
     project_id: 'p1',
@@ -62,7 +64,9 @@ const dataset: Dataset[] = [
     tech: 'xPore',
     taxa_short_name: 'H. sapiens',
     taxa_id: 9606,
-    cto: 'HEK293T'
+    cto: 'HEK293T',
+    assembly_id: 3,
+    assembly_name: 'GRCh37'
   },
   {
     project_id: 'p2',
@@ -79,7 +83,9 @@ const dataset: Dataset[] = [
     tech: 'UBS-seq',
     taxa_short_name: 'M. musculus',
     taxa_id: 10090,
-    cto: 'mESC'
+    cto: 'mESC',
+    assembly_id: 2,
+    assembly_name: 'GRCm39'
   }
 ]
 
@@ -122,12 +128,15 @@ test('allDatasetsByIdCache', async () => {
 })
 
 // this returns an empty array when no match
-test('getDatasetsByTaxaId', async () => {
+test('getDatasetsByAssemblyId', async () => {
   mockGet(dataset)
 
-  const human = await getDatasetsByTaxaId(9606)
+  // two human datasets, on different assemblies
+  const grch38 = await getDatasetsByAssemblyId(1)
+  const grch37 = await getDatasetsByAssemblyId(3)
 
-  expect(human.map((d) => d.dataset_id).sort()).toEqual(['d1', 'd2'])
+  expect(grch38.map((d) => d.dataset_id)).toEqual(['d1'])
+  expect(grch37.map((d) => d.dataset_id)).toEqual(['d2'])
 })
 
 test.each([

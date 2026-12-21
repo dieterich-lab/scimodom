@@ -96,14 +96,9 @@ paths:
         - Reference resources
       summary: Get chromosomes and their size
       description: >-
-        The chromosomes of the current assembly per taxon
+        The chromosomes of an assembly
       parameters:
-        - in: query
-          name: taxaId
-          required: true
-          schema:
-            type: integer
-          description: NCBI taxon
+        - $ref: "#/components/parameters/assemblyQueryParam"
       responses:
         "200":
           description: OK
@@ -112,51 +107,22 @@ paths:
               schema:
                 $ref: "#/components/schemas/Chromosome"
         "400":
-          description: Missing or invalid NCBI taxon
+          description: Missing assembly
         "404":
-          description: NCBI taxon or chromosome data not found
-  /catalogs/assemblies:
-    get:
-      tags:
-        - Reference resources
-      summary: Get assemblies
-      description: >-
-        Every assembly configured; `current` distinguishes the
-        assembly that is installed (per taxon), `source` records
-        the installed snapshot
-      parameters:
-        - in: query
-          name: taxaId
-          required: false
-          schema:
-            type: integer
-          description: NCBI taxon to restrict the result to
-        - in: query
-          name: current
-          required: false
-          schema:
-            type: boolean
-          description: >-
-            `true` for the current assemblies only, `false` for the
-            others only. Omit for all of them
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Assembly"
-        "400":
-          description: Invalid NCBI taxon, or invalid value for `current`
-        "404":
-          description: NCBI taxon not found
+          description: Assembly or chromosome data not found
   /catalogs/annotations:
     get:
       tags:
         - Reference resources
       summary: Get current annotations
       description: >-
-        Only the annotations in use are returned
+        The current annotations, one per assembly and source. No
+        assembly is current: records are on the assembly they were
+        submitted on, and an assembly takes records of an RNA type once
+        it has a current annotation for the source of that RNA type.
+        With `rnaType`, the result thus lists the assemblies available
+        for that RNA type, one annotation each. An assembly without
+        any current annotation is not listed
       parameters:
         - in: query
           name: taxaId
@@ -164,6 +130,31 @@ paths:
           schema:
             type: integer
           description: NCBI taxon to restrict the result to
+        - in: query
+          name: assembly
+          required: false
+          schema:
+            type: string
+          description: >-
+            Assembly name to restrict the result to (exact match)
+        - in: query
+          name: rnaType
+          required: false
+          schema:
+            type: string
+          description: >-
+            RNA type (see `GET /catalogs/rna-types`), to restrict the
+            result to the source of its annotations
+        - in: query
+          name: state
+          required: false
+          schema:
+            type: string
+            enum: [live, ready]
+          description: >-
+            State to restrict the result to: `live` for the annotations
+            of datasets, `ready` for those without any dataset yet;
+            both if not given
       responses:
         "200":
           description: OK
@@ -172,9 +163,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Annotation"
         "400":
-          description: Invalid NCBI taxon
+          description: Invalid NCBI taxon or state
         "404":
-          description: NCBI taxon not found
+          description: NCBI taxon, assembly, or RNA type not found
+        "501":
+          description: RNA type not implemented (no annotation source)
   /catalogs/modomics:
     get:
       tags:
@@ -248,6 +241,17 @@ paths:
           description: Selection identifier(s) not found
 
 components:
+  parameters:
+    assemblyQueryParam:
+      in: query
+      name: assembly
+      required: true
+      schema:
+        type: string
+      description: >-
+        Assembly name, e.g. GRCh38 (exact match). Assembly names are
+        unique, the organism follows from it
+        (see `GET /catalogs/annotations`)
   schemas:
     RNAType:
       type: array
@@ -326,66 +330,6 @@ components:
           size:
             type: integer
             description: Chromosome size
-    Assembly:
-      type: array
-      items:
-        type: object
-        required:
-          - id
-          - name
-          - alt_name
-          - taxa_id
-          - taxa_name
-          - current
-          - source
-        properties:
-          id:
-            type: integer
-          name:
-            type: string
-            description: Assembly name
-          alt_name:
-            type: string
-            nullable: true
-            description: Alternative assembly name
-          taxa_id:
-            type: integer
-            description: NCBI taxon
-          taxa_name:
-            type: string
-            description: NCBI name for `taxa_id`
-          current:
-            type: boolean
-            description: >-
-              True if the current assembly; any other assembly is
-              kept only to lift over to the current
-          source:
-            $ref: "#/components/schemas/InstalledSource"
-    InstalledSource:
-      type: object
-      # nullable on the schema, not on the property: a sibling of
-      # `$ref` is ignored in OpenAPI 3.0, and `allOf` loses it
-      nullable: true
-      description: >-
-        Installation source per taxon; null indicates that
-        the source is not recorded and may suggest an installation issue
-      required:
-        - provider
-        - release
-        - archive
-      properties:
-        provider:
-          type: string
-          description: Reference data provider e.g. `ensembl`
-        release:
-          type: integer
-          description: Release of `provider` the files were obtained from
-        archive:
-          type: string
-          nullable: true
-          description: >-
-            Where `provider` serves `release`. Null if the provider
-            keeps no per-release archive
     Annotation:
       type: array
       items:
@@ -400,6 +344,7 @@ components:
           - assembly_name
           - taxa_id
           - taxa_name
+          - state
         properties:
           id:
             type: integer
@@ -435,6 +380,13 @@ components:
           taxa_name:
             type: string
             description: NCBI name for `taxa_id`
+          state:
+            type: string
+            enum: [live, ready]
+            description: >-
+              `live` if the annotation annotates datasets (on its
+              assembly, of an RNA type using its source), `ready` if
+              there is no such dataset yet
     Modomics:
       type: array
       items:
@@ -483,6 +435,8 @@ components:
           - rna_type
           - rna_type_name
           - selection_id
+          - assembly_id
+          - assembly_name
           - taxa_id
           - taxa_name
           - taxa_short_name
@@ -523,6 +477,12 @@ components:
           selection_id:
             type: integer
             description: Selection identifier
+          assembly_id:
+            type: integer
+            description: Assembly the records of the selection are on
+          assembly_name:
+            type: string
+            description: Assembly name
           taxa_id:
             type: integer
             description: NCBI taxon

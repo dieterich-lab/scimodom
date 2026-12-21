@@ -13,7 +13,6 @@ from scimodom.api.helpers import (
     validate_project_write_permission,
 )
 from scimodom.services.annotation import AnnotationService
-from scimodom.services.assembly import LiftOverError
 from scimodom.services.dataset import get_dataset_service
 from scimodom.services.exporter import get_exporter, NoSuchDataset
 from scimodom.services.file import get_file_service
@@ -87,7 +86,7 @@ def add_dataset():
     :statuscode 409: Conflict - dataset exists
     :statuscode 422: Unprocessable Content - data validation,
     not enough segments, or signature verification failed
-    :statuscode 500: Internal Server Error (or failed liftover)
+    :statuscode 500: Internal Server Error
     :statuscode 501: Not Implemented - RNA type annotation
     """
     try:
@@ -254,8 +253,4 @@ def _import_dataset(dataset_form: DatasetPostRequest) -> str:
             "Invalid bedRMod format specifications.\n"
             f"Too many skipped records: {exc.error_summary}\n"
             "Consult the documentation (Dataset upload errors) for more information.",
-        )
-    except LiftOverError as exc:
-        raise ClientResponseException(
-            500, str(exc), "Liftover failed. Contact our support team."
         )

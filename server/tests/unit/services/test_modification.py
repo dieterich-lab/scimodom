@@ -45,6 +45,7 @@ RECORDS = [
         "gene_biotype": "protein_coding",
         "tech": "Technology 2",
         "taxa_id": 9606,
+        "assembly_name": "GRCh38",
         "cto": "Cell type 1",
         "reference_id": 96,
     },
@@ -65,6 +66,7 @@ RECORDS = [
         "gene_biotype": None,
         "tech": "Technology 2",
         "taxa_id": 9606,
+        "assembly_name": "GRCh38",
         "cto": "Cell type 1",
         "reference_id": 96,
     },
@@ -85,6 +87,7 @@ RECORDS = [
         "gene_biotype": None,
         "tech": "Technology 2",
         "taxa_id": 9606,
+        "assembly_name": "GRCh38",
         "cto": "Cell type 1",
         "reference_id": 96,
     },
@@ -105,6 +108,7 @@ RECORDS = [
         "gene_biotype": "lncRNA,processed_pseudogene",
         "tech": "Technology 2",
         "taxa_id": 9606,
+        "assembly_name": "GRCh38",
         "cto": "Cell type 1",
         "reference_id": 96,
     },
@@ -125,6 +129,7 @@ RECORDS = [
         "gene_biotype": None,
         "tech": "Technology 1",
         "taxa_id": 9606,
+        "assembly_name": "GRCh38",
         "cto": "Cell type 1",
         "reference_id": 96,
     },
@@ -145,6 +150,7 @@ RECORDS = [
         "gene_biotype": "protein_coding",
         "tech": "Technology 2",
         "taxa_id": 9606,
+        "assembly_name": "GRCh38",
         "cto": "Cell type 1",
         "reference_id": 96,
     },
@@ -165,6 +171,7 @@ RECORDS = [
         "gene_biotype": "lncRNA",
         "tech": "Technology 2",
         "taxa_id": 9606,
+        "assembly_name": "GRCh38",
         "cto": "Cell type 1",
         "reference_id": 96,
     },
@@ -176,14 +183,13 @@ class MockAnnotationService:
         self._session = session
 
     def get_current(
-        self, annotation_source: AnnotationSource, taxa_id: int
+        self, annotation_source: AnnotationSource, assembly_id: int
     ) -> Annotation:
         return self._session.execute(
             select(Annotation)
             .join(CurrentAnnotation, CurrentAnnotation.annotation_id == Annotation.id)
-            .join(Assembly, Annotation.inst_assembly)
             .where(
-                Assembly.taxa_id == taxa_id,
+                Annotation.assembly_id == assembly_id,
                 Annotation.source == annotation_source.value,
             )
         ).scalar_one()
@@ -251,6 +257,7 @@ def _mock_build_query(
             DetectionTechnology.tech,
             Organism.taxa_id,
             Organism.cto,
+            Assembly.name.label("assembly_name"),
         )
         .join_from(Data, DataAnnotation, data_annotation_on, isouter=True)
         .join_from(
@@ -262,6 +269,7 @@ def _mock_build_query(
         .join_from(Data, Dataset, Data.inst_dataset)
         .join_from(Dataset, DetectionTechnology, Dataset.inst_technology)
         .join_from(Dataset, Organism, Dataset.inst_organism)
+        .join_from(Dataset, Assembly, Dataset.inst_assembly)
     )
     return query
 
@@ -597,7 +605,7 @@ def test_get_modifications_records_by_selection(
     )
     response = modification_service.get_modification_records_by_selection(
         annotation_source=AnnotationSource.ENSEMBL,
-        taxa_id=9606,
+        assembly_id=1,
         modification_id=1,
         organism_id=1,
         technology_ids=technology_ids,
@@ -643,7 +651,7 @@ def test_get_modification_records_by_gene(
     )
     response = modification_service.get_modification_records_by_gene(
         annotation_source=AnnotationSource.ENSEMBL,
-        taxa_id=9606,
+        assembly_id=1,
         search_params=search_params,
         page_params=PageParams(),
     )
@@ -680,7 +688,7 @@ def test_get_modification_records_by_gene_no_filters(
     )
     response = modification_service.get_modification_records_by_gene(
         annotation_source=AnnotationSource.ENSEMBL,
-        taxa_id=9606,
+        assembly_id=1,
         search_params=search_params,
         page_params=PageParams(),
     )
@@ -691,7 +699,7 @@ def test_get_modification_records_by_gene_no_filters(
 def test_get_modification_site(Session, dataset):  # noqa
     modification_service = _get_modification_service(Session())
     response = modification_service.get_modification_site(
-        9606, "17", 100001, 100002, Strand.FORWARD
+        1, "17", 100001, 100002, Strand.FORWARD
     )
     assert len(response["records"]) == 2
     # query has no ORDER BY, so the row order is DB-dependent!
@@ -709,20 +717,20 @@ def test_get_modification_site(Session, dataset):  # noqa
 def test_get_modification_site_no_site(Session, dataset):  # noqa
     modification_service = _get_modification_service(Session())
     response = modification_service.get_modification_site(
-        9606, "17", 100001, 100003, Strand.FORWARD
+        1, "17", 100001, 100003, Strand.FORWARD
     )
     assert len(response["records"]) == 0
 
 
-def test_get_modification_site_by_taxa(Session, dataset):  # noqa
+def test_get_modification_site_by_assembly(Session, dataset):  # noqa
     # the mouse copy of 17:100001-100002 (+) is a different site
     _add_mouse_dataset(Session(), n_sites=1)
     modification_service = _get_modification_service(Session())
     human = modification_service.get_modification_site(
-        9606, "17", 100001, 100002, Strand.FORWARD
+        1, "17", 100001, 100002, Strand.FORWARD
     )
     mouse = modification_service.get_modification_site(
-        10090, "17", 100001, 100002, Strand.FORWARD
+        2, "17", 100001, 100002, Strand.FORWARD
     )
     assert sorted(r["dataset_id"] for r in human["records"]) == [
         "dataset00001",
@@ -730,6 +738,55 @@ def test_get_modification_site_by_taxa(Session, dataset):  # noqa
     ]
     assert [r["dataset_id"] for r in mouse["records"]] == ["dataset00099"]
     assert mouse["records"][0]["taxa_short_name"] == "M. musculus"
+
+
+def test_get_modification_site_by_assembly_same_taxon(Session, dataset):  # noqa
+    # a human dataset on GRCh37: same coordinates, not the same site
+    with Session() as session:
+        template = session.get(Dataset, "dataset00001")
+        session.add(
+            Dataset(
+                id="dataset00037",
+                title="GRCh37",
+                organism_id=template.organism_id,
+                assembly_id=3,
+                technology_id=template.technology_id,
+                modification_type=template.modification_type,
+                project_id=template.project_id,
+                date_added=template.date_added,
+            )
+        )
+        session.flush()
+        record = session.get(Data, 1)
+        session.add(
+            Data(
+                dataset_id="dataset00037",
+                modification_id=record.modification_id,
+                chrom=record.chrom,
+                start=record.start,
+                end=record.end,
+                name=record.name,
+                score=record.score,
+                strand=record.strand,
+                thick_start=record.thick_start,
+                thick_end=record.thick_end,
+                item_rgb=record.item_rgb,
+                coverage=record.coverage,
+                frequency=record.frequency,
+            )
+        )
+        session.commit()
+        chrom, start, end, strand = (
+            record.chrom,
+            record.start,
+            record.end,
+            record.strand,
+        )
+    modification_service = _get_modification_service(Session())
+    grch38 = modification_service.get_modification_site(1, chrom, start, end, strand)
+    grch37 = modification_service.get_modification_site(3, chrom, start, end, strand)
+    assert "dataset00037" not in [r["dataset_id"] for r in grch38["records"]]
+    assert [r["dataset_id"] for r in grch37["records"]] == ["dataset00037"]
 
 
 def test_get_modification_site_by_strand(Session, dataset):  # noqa
@@ -756,13 +813,13 @@ def test_get_modification_site_by_strand(Session, dataset):  # noqa
         session.commit()
     modification_service = _get_modification_service(Session())
     forward = modification_service.get_modification_site(
-        9606, "17", 100001, 100002, Strand.FORWARD
+        1, "17", 100001, 100002, Strand.FORWARD
     )
     reverse = modification_service.get_modification_site(
-        9606, "17", 100001, 100002, Strand.REVERSE
+        1, "17", 100001, 100002, Strand.REVERSE
     )
     undefined = modification_service.get_modification_site(
-        9606, "17", 100001, 100002, Strand.UNDEFINED
+        1, "17", 100001, 100002, Strand.UNDEFINED
     )
     assert sorted(r["dataset_id"] for r in forward["records"]) == [
         "dataset00001",

@@ -15,9 +15,16 @@ interface TreeNode {
   leaf: boolean
 }
 
-function getOptionsForPrimvueCascadeSelect<T, K extends keyof T>(
+// a level of the cascade: a property, or a function for a computed label
+type CascadeKey<T> = keyof T | ((item: T) => string)
+
+function getCascadeLabel<T>(item: T, key: CascadeKey<T>): string {
+  return typeof key === 'function' ? key(item) : `${item[key]}`
+}
+
+function getOptionsForPrimvueCascadeSelect<T>(
   data: Readonly<T[]>,
-  keys: Readonly<K[]>
+  keys: Readonly<CascadeKey<T>[]>
 ): CascadeItem<T>[] {
   const root: CascadeItem<T> = { label: 'root', cChildren: [] }
   for (const item of data) {
@@ -27,13 +34,13 @@ function getOptionsForPrimvueCascadeSelect<T, K extends keyof T>(
   return root.cChildren as CascadeItem<T>[]
 }
 
-function addItemToCascadeOptions<T, K extends keyof T>(
+function addItemToCascadeOptions<T>(
   parent: CascadeItem<T>,
   item: T,
-  keys: Readonly<K[]>
+  keys: Readonly<CascadeKey<T>[]>
 ) {
   for (const k of keys.slice(0, -1)) {
-    const label = `${item[k]}`
+    const label = getCascadeLabel(item, k)
     const matchingNodes = parent.cChildren.filter((x) => (x as CascadeItem<T>).label === label)
     if (matchingNodes.length > 0) {
       parent = matchingNodes[0] as CascadeItem<T>
@@ -46,13 +53,15 @@ function addItemToCascadeOptions<T, K extends keyof T>(
   parent.cChildren.push(item)
 }
 
-function sortCascadeOptions<T, K extends keyof T>(parent: CascadeItem<T>, keys: Readonly<K[]>) {
+function sortCascadeOptions<T>(parent: CascadeItem<T>, keys: Readonly<CascadeKey<T>[]>) {
   if (keys.length === 1) {
-    const label = keys[0]
-    ;(parent.cChildren as T[]).sort((a, b) => `${a[label]}`.localeCompare(`${b[label]}`))
+    const key = keys[0]
+    const leaves = parent.cChildren as T[]
+    leaves.sort((a, b) => getCascadeLabel(a, key).localeCompare(getCascadeLabel(b, key)))
   } else {
-    ;(parent.cChildren as CascadeItem<T>[]).sort((a, b) => `${a.label}`.localeCompare(`${b.label}`))
-    for (const c of parent.cChildren as CascadeItem<T>[]) {
+    const nodes = parent.cChildren as CascadeItem<T>[]
+    nodes.sort((a, b) => `${a.label}`.localeCompare(`${b.label}`))
+    for (const c of nodes) {
       sortCascadeOptions(c, keys.slice(1))
     }
   }
@@ -159,6 +168,7 @@ function formatPrimvueSortMetas(sortMetas?: DataTableSortMeta[]): string[] {
 
 export {
   type CascadeItem,
+  type CascadeKey,
   type TreeNode,
   getOptionsForPrimvueCascadeSelect,
   getOptionsForPrimvueTreeSelect,

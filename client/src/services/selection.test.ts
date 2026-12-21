@@ -3,10 +3,12 @@ import {
   selectionsCache,
   modificationTypeSelectionCache,
   getSelectionsByIds,
-  getSelectionsByTaxaId,
+  getSelectionsByAssemblyId,
   getModificationTypesByRnaType,
-  getCtos,
-  getCtosByModificationIds,
+  getCtosInAssembly,
+  getCtosInAssemblyByModificationIds,
+  getSelectionsInAssembly,
+  taxaInAssemblySelectionCache,
   getTechnologiesByModificationIdsAndOrganismId,
   resolveSelections,
   getProjectSelections,
@@ -29,6 +31,8 @@ beforeEach(() => {
 const selection: Selection[] = [
   {
     selection_id: 1,
+    assembly_id: 1,
+    assembly_name: 'GRCh38',
     modification_id: 5,
     modomics_short_name: 'm6A',
     rna_type: 'WTS',
@@ -47,6 +51,8 @@ const selection: Selection[] = [
   },
   {
     selection_id: 2,
+    assembly_id: 3,
+    assembly_name: 'GRCh37',
     modification_id: 6,
     modomics_short_name: 'm5C',
     rna_type: 'WTS',
@@ -65,6 +71,8 @@ const selection: Selection[] = [
   },
   {
     selection_id: 3,
+    assembly_id: 2,
+    assembly_name: 'GRCm39',
     modification_id: 5,
     modomics_short_name: 'm6A',
     rna_type: 'RNA',
@@ -83,6 +91,8 @@ const selection: Selection[] = [
   },
   {
     selection_id: 4,
+    assembly_id: 2,
+    assembly_name: 'GRCm39',
     modification_id: 7,
     modomics_short_name: 'm1A',
     rna_type: 'RNA',
@@ -98,6 +108,27 @@ const selection: Selection[] = [
     cls: 'c4',
     meth: 'm4',
     tech: 't4'
+  },
+  // HeLa again, with records on another assembly
+  {
+    selection_id: 5,
+    assembly_id: 3,
+    assembly_name: 'GRCh37',
+    modification_id: 5,
+    modomics_short_name: 'm6A',
+    rna_type: 'WTS',
+    rna_type_name: 'whole transcriptome',
+    organism_id: 1,
+    cto: 'HeLa',
+    taxa_id: 9606,
+    taxa_name: 'Homo sapiens',
+    taxa_short_name: 'H. sapiens',
+    domain: 'Eukaryota',
+    kingdom: 'Animalia',
+    technology_id: 1,
+    cls: 'c1',
+    meth: 'm1',
+    tech: 't1'
   }
 ]
 
@@ -133,37 +164,86 @@ test('getPromise propagates error on failure', async () => {
   await expect(selectionsCache.getPromise()).rejects.toBe(error)
 })
 
-test('getCtosByModificationIds (all selections)', async () => {
+test('getCtosInAssembly (all selections)', async () => {
   mockResponse(selection)
 
-  const ctos = getCtosByModificationIds(await resolveSelections(), [5, 7])
+  const ctos = getCtosInAssembly(await resolveSelections())
 
-  expect(ctos.map((c) => c.organism_id).sort()).toEqual([1, 3])
-  expect(ctos.map((c) => c.cto).sort()).toEqual(['HeLa', 'Heart'])
+  // a cto per organism and assembly
+  expect(ctos.map((c) => [c.organism_id, c.assembly.name])).toEqual([
+    [1, 'GRCh38'],
+    [2, 'GRCh37'],
+    [3, 'GRCm39'],
+    [1, 'GRCh37']
+  ])
+})
+
+test('getCtosInAssemblyByModificationIds', async () => {
+  mockResponse(selection)
+
+  const ctos = getCtosInAssemblyByModificationIds(await selectionsCache.getData(), [5, 7])
+
+  // a cto per organism and assembly
+  expect(ctos.map((c) => [c.organism_id, c.assembly])).toEqual([
+    [1, { id: 1, name: 'GRCh38' }],
+    [3, { id: 2, name: 'GRCm39' }],
+    [1, { id: 3, name: 'GRCh37' }]
+  ])
+  expect(getCtosInAssemblyByModificationIds(await selectionsCache.getData(), [])).toEqual([])
+})
+
+test('taxaInAssemblySelectionCache', async () => {
+  mockResponse(selection)
+
+  const taxa = await taxaInAssemblySelectionCache.getData(true)
+
+  // an organism per assembly
+  expect(taxa.map((t) => [t.taxa_id, t.assembly.name])).toEqual([
+    [9606, 'GRCh38'],
+    [9606, 'GRCh37'],
+    [10090, 'GRCm39']
+  ])
 })
 
 test('getTechnologiesByModificationIdsAndOrganismId (all selections)', async () => {
   mockResponse(selection)
 
-  const techs = getTechnologiesByModificationIdsAndOrganismId(await resolveSelections(), [5, 7], 1)
+  const available = await resolveSelections()
+  const techs = getTechnologiesByModificationIdsAndOrganismId(available, [5, 7], 1)
   expect(techs.map((t) => t.technology_id)).toEqual([1])
+})
+
+test('getTechnologiesByModificationIdsAndOrganismId on an assembly', async () => {
+  mockResponse(selection)
+
+  const available = await resolveSelections()
+  // organism 1 has technology 1 on GRCh38 (1) and GRCh37 (3), none on 2
+  const ids = (assemblyId: number) =>
+    getTechnologiesByModificationIdsAndOrganismId(available, [5], 1, assemblyId).map(
+      (t) => t.technology_id
+    )
+  expect(ids(1)).toEqual([1])
+  expect(ids(3)).toEqual([1])
+  expect(ids(2)).toEqual([])
 })
 
 test('getSelectionsByIds', async () => {
   mockResponse(selection)
 
-  const result = await getSelectionsByIds(5, 3, [3, 4])
+  const result = await getSelectionsByIds(5, 3, [3, 4], 2)
 
   expect(result).toHaveLength(1)
   expect(result[0].selection_id).toBe(3)
+  // same modification, organism, and technology on two assemblies
+  expect((await getSelectionsByIds(5, 1, [1], 3)).map((s) => s.selection_id)).toEqual([5])
 })
 
-test('getSelectionsByTaxaId', async () => {
+test('getSelectionsByAssemblyId', async () => {
   mockResponse(selection)
 
-  const humanSelections = await getSelectionsByTaxaId(9606)
+  const grch37 = await getSelectionsByAssemblyId(3)
 
-  expect(humanSelections.map((s) => s.selection_id).sort()).toEqual([1, 2])
+  expect(grch37.map((s) => s.selection_id).sort()).toEqual([2, 5])
 })
 
 test('getModificationTypesByRnaType (all selections)', async () => {
@@ -176,9 +256,13 @@ test('getModificationTypesByRnaType (all selections)', async () => {
 })
 
 // selections of a project
+function toProjectSelection(x: Selection, withSelection: boolean): ProjectSelection {
+  return { ...x, selection_id: withSelection ? x.selection_id : null }
+}
+
 const projectSelections: ProjectSelection[] = [
-  { ...selection[0], selection_id: null },
-  selection[3]
+  toProjectSelection(selection[0], false),
+  toProjectSelection(selection[3], true)
 ]
 
 test('selection functions only use the given selections', () => {
@@ -188,9 +272,13 @@ test('selection functions only use the given selections', () => {
   expect(
     getModificationTypesByRnaType(projectSelections, 'RNA').map((m) => m.modification_id)
   ).toEqual([7])
-  expect(getCtos(projectSelections).map((c) => c.organism_id)).toEqual([1, 3])
-  expect(getCtosByModificationIds(projectSelections, [5]).map((c) => c.organism_id)).toEqual([1])
-  expect(getCtosByModificationIds(projectSelections, [])).toEqual([])
+  expect(getCtosInAssembly(projectSelections).map((c) => c.organism_id)).toEqual([1, 3])
+  expect(
+    getCtosInAssemblyByModificationIds(projectSelections, [5]).map((c) => c.organism_id)
+  ).toEqual([1])
+  expect(getCtosInAssemblyByModificationIds(projectSelections, [])).toEqual([])
+  expect(getSelectionsInAssembly(projectSelections, 2)).toEqual([projectSelections[1]])
+  expect(getSelectionsInAssembly(projectSelections, 3)).toEqual([])
   expect(
     getTechnologiesByModificationIdsAndOrganismId(projectSelections, [5], 1).map(
       (t) => t.technology_id

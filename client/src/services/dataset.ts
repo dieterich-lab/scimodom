@@ -26,6 +26,8 @@ interface Dataset {
   taxa_short_name: string
   taxa_id: number
   cto: string
+  assembly_id: number
+  assembly_name: string
 }
 
 // extend dataset metadata with parent project
@@ -55,8 +57,9 @@ const allDatasetsByIdCache = new ByKeyCache(allDatasetsCache, (d) => d.dataset_i
 const myDatasetsCache = new MyDatasetCache()
 const myDatasetsByIdCache = new ByKeyCache(myDatasetsCache, (d) => d.dataset_id)
 
-async function getDatasetsByTaxaId(taxaId: number): Promise<Readonly<Dataset[]>> {
-  return (await allDatasetsCache.getData()).filter((item) => item.taxa_id === taxaId)
+// the datasets with records on an assembly
+async function getDatasetsByAssemblyId(assemblyId: number): Promise<Readonly<Dataset[]>> {
+  return (await allDatasetsCache.getData()).filter((item) => item.assembly_id === assemblyId)
 }
 
 async function mayChangeDataset(
@@ -88,7 +91,7 @@ export {
   allDatasetsByIdCache,
   myDatasetsCache,
   myDatasetsByIdCache,
-  getDatasetsByTaxaId,
+  getDatasetsByAssemblyId,
   mayChangeDataset,
   getDatasetCount
 }

@@ -24,19 +24,15 @@ The command ``flask setup upsert [FILE_NAME]...`` performs an ``INSERT... ON DUP
         "modomics.csv": Modomics,
         "taxonomy.csv": Taxonomy,
         "ncbi_taxa.csv": Taxa,
-        "assembly.csv": Assembly,
-        "assembly_version.csv": AssemblyVersion,
-        "annotation_release.csv": AnnotationRelease,
-        "annotation.csv": Annotation,
         "method.csv": DetectionMethod,
     }
 
 .. caution::
 
-   The order is load-bearing: a table must come after the tables it references. *annotation.csv* references both
-   *assembly.csv* and *annotation_release.csv*. Also note that for rows that are later intentionally modified, it's not a no-op,
-   it's a revert, *e.g.* ``run_flask`` call ``flask setup upsert --yes`` on every container start, so any divergence between a
-   seeded row and the database gets undone on the next restart.
+   The order is load-bearing: a table must come after the tables it references, *e.g.* *ncbi_taxa.csv* references
+   *taxonomy.csv*. Also note that for rows that are later intentionally modified, it's not a no-op, it's a revert, *e.g.*
+   ``run_flask`` call ``flask setup upsert --yes`` on every container start, so any divergence between a seeded row and the
+   database gets undone on the next restart.
 
 These files provide seed data to populate the database, establishing a standard terminology for the application. They must exist and be located under ``IMPORT_PATH`` (development) or ``HOST_IMPORT_DIR`` (production). By default, this path is located under *server/import*, and can be specified in the environment file. The import format is *CSV*, and the header must match the column names (including *id*) from each of the corresponding database table.
 
@@ -50,43 +46,8 @@ For example:
     9606,Homo sapiens,H. sapiens,8128e900
     10090,Mus musculus,M. musculus,8128e900
 
-* *assembly.csv* with column names taken from the corresponding declarative model *Assembly*
-
-.. code-block:: bash
-
-    id,name,alt_name,taxa_id,version
-    1,GRCh38,hg38,9606,K9FeTPiZ4abQ
-    2,GRCm39,mm39,10090,K9FeTPiZ4abQ
-
-* *annotation_release.csv* with column names taken from the corresponding declarative model *AnnotationRelease*
-
-.. code-block:: bash
-
-    source,release,archive
-    ensembl,110,jul2023
-
-The *archive* may be left empty for a provider that serves no per-release archive, so that there is no release-specific
-page to link to. It is not part of the key, so this does not affect the constraint that an annotation can only exist for
-a release declared here.
-
-* *annotation.csv* with column names taken from the corresponding declarative model *Annotation*
-
-.. code-block:: bash
-
-    id,release,assembly_id,source
-    1,110,1,ensembl
-    2,110,2,ensembl
-
-where *version* for assembly must match the current version specified in *assembly_version.csv*. The release is a string.
-An assembly has one current annotation per source (table ``current_annotation``). Until annotations are added by
-command, ``flask setup upsert`` makes the only annotation of an assembly and source current, unless that assembly already
-has a current annotation for this source. A left-over *annotation_version.csv*, or a *version* column in
-*annotation.csv*, is ignored.
-
-An annotation references the assembly it is in the coordinate system of, not a taxa: the taxa is reached through the
-assembly. The *assembly_id* of an annotation must be an assembly of the current assembly version. The *(source, release)*
-of an annotation must have a row in *annotation_release.csv*, which records where that provider serves that release;
-Ensembl publishes the mapping of a release onto its archive as an HTML list only, so it cannot be derived.
+Assemblies and annotations are not seed data: they are added by command, together with their files (see below). Left-over
+*assembly.csv*, *assembly_version.csv*, *annotation_release.csv*, or *annotation.csv* files are not read and can be removed.
 
 The models are defined in `scimodom.database.models <https://github.com/dieterich-lab/scimodom/blob/master/server/src/scimodom/database/models.py>`_.
 
@@ -98,36 +59,55 @@ The models are defined in `scimodom.database.models <https://github.com/dieteric
 Assembly and annotation
 ^^^^^^^^^^^^^^^^^^^^^^^
 
-The steps above only allow to define assemblies and annotations in the database, but do not create the required data files. To create assembly
-and annotation files, use
-
-
-.. code-block:: bash
-
-    flask assembly add [OPTIONS] TAXA_ID
-
+Assemblies and annotations are added with their files. There is no *current* assembly: every assembly is added the same
+way, and records are stored on the assembly they were submitted on. An assembly accepts records (upload, search,
+comparison) once it has a current annotation for the source of their RNA type.
 
 .. code-block:: bash
 
-    flask annotation add [OPTIONS] --source [ensembl|gtrnadb] TAXA_ID
-
-
-For example, to create the human assembly and annotation data files
-
+    flask assembly add [OPTIONS] --release RELEASE --archive ARCHIVE [--alt-name ALT_NAME] TAXA_ID
 
 .. code-block:: bash
 
-    flask assembly add --release 110 --archive jul2023 9606
-    flask annotation --source ensembl 9606
+    flask annotation add [OPTIONS] --assembly NAME --source [ensembl|gtrnadb] --release RELEASE --archive ARCHIVE TAXA_ID
 
-where ``TAXA_ID=9606`` matches the value from *Taxa*, as initially specified in *ncbi_taxa.csv*. Exactly one assembly of an organism matches the current version; there is no way to provision an assembly that is not the current one.
+For example, to add the human assembly and its annotation
+
+.. code-block:: bash
+
+    flask assembly add --release 110 --archive jul2023 --alt-name hg38 9606
+    flask annotation add --assembly GRCh38 --source ensembl --release 110 --archive jul2023 9606
+
+where ``TAXA_ID=9606`` matches the value from *Taxa*, as initially specified in *ncbi_taxa.csv*.
+
+``flask assembly add`` adds the assembly the Ensembl release is on (its name is read from Ensembl, *e.g.* GRCh38): the
+chromosomes, and the reference sequences, then the chain files from the other assemblies Ensembl maps onto it (the coord
+system versions of the release), from the same release. Chain files are stored with the assembly they lift over to, so
+an assembly never writes into the directory of another one. Not every pair is served: missing chain files are reported,
+not raised, and failed downloads can be retried by running the command again; existing files are kept (an assembly
+with its record and files is not set up again). The database record of an assembly is added only once its files exist.
+
+``flask annotation add`` adds the first annotation of a source to an assembly, which must have been added before. The
+release and its archive are recorded (table ``annotation_release``) if new, and the annotation becomes current. The
+command is checked before anything is done (and before the confirmation): it is refused if the assembly is not of the
+taxon or not installed, if the release is recorded with another archive, or if the assembly already has a current
+annotation for this source: replacing it is an upgrade, which this command does not do.
+
+Records can be added to an assembly once it has a current annotation for the source of their RNA type, *e.g.* Ensembl for
+WTS: an assembly without it is not an error, but uploads to it are refused. The API lists current annotations only
+(``GET /catalogs/annotations``, *e.g.* with ``rnaType=WTS`` for the assemblies available for WTS), which is what the
+project request form offers: an assembly without any current annotation is not offered. To list the assemblies (of a
+taxon), with the release of their files and their current annotations, by source
+
+.. code-block:: bash
+
+    flask assembly list [TAXA_ID]
 
 Data is written to ``DATA_PATH`` (development) or ``HOST_DATA_DIR`` (production).
 
 Nothing is inferred from the code: which snapshot to install is stated once, when it is installed. The release is validated
-against the archive before anything is downloaded, and both are recorded in the assembly manifest (``manifest.json``),
-together with the assembly information reported by the REST API. Everything that needs to know which snapshot is installed
-reads it from there, so it stays true after an upgrade changes what is current.
+against the archive before anything is downloaded, and both are recorded in the manifest of the assembly
+(``manifest.json``), together with the assembly information reported by the REST API.
 
 .. note::
 
@@ -136,11 +116,11 @@ reads it from there, so it stays true after an upgrade changes what is current.
 
     .. code-block:: bash
 
-        flask assembly migrate-manifest [OPTIONS] TAXA_ID
+        flask assembly migrate-manifest [OPTIONS] --release RELEASE --archive ARCHIVE --assembly NAME TAXA_ID
 
-    Nothing is downloaded and the current assembly is not touched. The release and archive are recorded as given, so they must
-    match the files actually installed. The legacy files are left in place and can be removed once the application has been
-    verified against the manifest.
+    Nothing is downloaded. The release and archive are recorded as given, so they must match the files actually
+    installed. The legacy files are left in place and can be removed once the application has been verified against
+    the manifest.
 
 
 .. _project_data_setup:
@@ -156,7 +136,7 @@ To add a project
 
     flask project add [OPTIONS] REQUEST_UUID
 
-To add a user to the project use the option ``--add-user``. The email address given in the template associated with the ``REQUEST_UUID`` must match a valid user. The metadata entries of the template define the project selections, *i.e.* the combinations of modification, organism, and technology for which datasets can be added to this project. A dataset (``dataset add``, ``dataset batch``, or upload via the web interface) is rejected if its combination is not a selection of its project.
+To add a user to the project use the option ``--add-user``. The email address given in the template associated with the ``REQUEST_UUID`` must match a valid user. The metadata entries of the template define the project selections, *i.e.* the combinations of modification, organism, technology, and assembly for which datasets can be added to this project. The assembly of a selection must have a current annotation for the source of its RNA type, else the project is not created (see ``flask annotation add``). A dataset (``dataset add``, ``dataset batch``, or upload via the web interface) is rejected if its combination is not a selection of its project.
 
 .. note::
   The corresponding selection, which makes the data available for search, is automatically created when the first dataset is added, and removed with the last dataset. The table ``project_selection`` has no foreign key to ``selection``, so the two keep their separate life cycles.
@@ -165,7 +145,10 @@ To add a selection to an existing project
 
 .. code-block:: bash
 
-    flask project add-selection [OPTIONS] --rna-type TEXT --modification TEXT --taxid INTEGER --cto TEXT --method TEXT --technology TEXT SMID
+    flask project add-selection [OPTIONS] --rna-type TEXT --modification TEXT --taxid INTEGER --cto TEXT --assembly TEXT --method TEXT --technology TEXT SMID
+
+The assembly (name, exact match) must be an assembly of the taxon with a current annotation for the source of the RNA
+type. The same combination can be added on another assembly, *e.g.* to add datasets submitted on that assembly.
 
 After project creation, a dataset can be added with
 

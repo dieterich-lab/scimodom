@@ -12,6 +12,7 @@ from sqlalchemy.sql import Select
 from scimodom.database.database import get_session
 from scimodom.database.models import (
     Annotation,
+    Assembly,
     Data,
     DataAnnotation,
     Dataset,
@@ -102,7 +103,7 @@ class ModificationService:
     def get_modification_records_by_selection(
         self,
         annotation_source: AnnotationSource,
-        taxa_id: int,
+        assembly_id: int,
         modification_id: int,
         organism_id: int,
         technology_ids: list[int],
@@ -115,7 +116,7 @@ class ModificationService:
         query semantics (gene_name XOR chrom, etc.).
 
         :param annotation_source: Source of annotation
-        :param taxa_id: Taxon identifier
+        :param assembly_id: Assembly identifier
         :param modification_id: Modification identifier
         :param organism_id: Organism identifier
         :param technology_ids: Technology identifier(s)
@@ -129,10 +130,11 @@ class ModificationService:
             )
         annotation = self._annotation_service.get_current(
             annotation_source,
-            taxa_id,
+            assembly_id,
         )
         query = self._build_query(annotation, search_params)
         query = query.where(
+            Dataset.assembly_id == assembly_id,
             Data.modification_id == modification_id,
             Dataset.organism_id == organism_id,
             Dataset.technology_id.in_(technology_ids),
@@ -149,7 +151,7 @@ class ModificationService:
     def get_modification_records_by_gene(
         self,
         annotation_source: AnnotationSource,
-        taxa_id: int,
+        assembly_id: int,
         search_params: SearchParams,
         page_params: PageParams,
     ) -> dict[str, Any]:
@@ -159,7 +161,7 @@ class ModificationService:
         query semantics (gene_name XOR chrom, etc.).
 
         :param annotation_source: Source of annotation
-        :param taxa_id: Taxon identifier
+        :param assembly_id: Assembly identifier
         :param gene_name: Gene name filter (exact match)
         :param pagination_params: Pagination or sort parameters
         :param search_params: Secondary search parameters
@@ -171,10 +173,10 @@ class ModificationService:
             )
         annotation = self._annotation_service.get_current(
             annotation_source,
-            taxa_id,
+            assembly_id,
         )
         query = self._build_query(annotation, search_params)
-        query = query.where(Organism.taxa_id == taxa_id)
+        query = query.where(Dataset.assembly_id == assembly_id)
         query = self._prepare_query(
             query,
             annotation,
@@ -199,7 +201,7 @@ class ModificationService:
 
     def get_modification_site(
         self,
-        taxa_id: int,
+        assembly_id: int,
         chrom: str,
         start: int,
         end: int,
@@ -207,11 +209,11 @@ class ModificationService:
     ) -> dict[str, list[dict[str, Any]]]:
         """Retrieve information related to a modification site.
 
-        A site is given by its taxon, coordinates, and strand: records
-        of other taxa with the same chromosome name, or on the other
-        strand, are not the same site.
+        A site is given by its assembly, coordinates, and strand: records
+        on other assemblies (of the same or other taxa) with the same
+        chromosome name, or on the other strand, are not the same site.
 
-        :param taxa_id: Taxon identifier
+        :param assembly_id: Assembly identifier
         :param chrom: Chromosome
         :param start: Chromosome start
         :param end: Chromosome end
@@ -241,7 +243,7 @@ class ModificationService:
             .join_from(Dataset, DetectionTechnology, Dataset.inst_technology)
             .join_from(Organism, Taxa, Organism.inst_taxa)
             .where(
-                Organism.taxa_id == taxa_id,
+                Dataset.assembly_id == assembly_id,
                 Data.chrom == chrom,
                 Data.start == start,
                 Data.end == end,
@@ -385,6 +387,7 @@ class ModificationService:
                 DetectionTechnology.tech,
                 Organism.taxa_id,
                 Organism.cto,
+                Assembly.name.label("assembly_name"),
             )
             .join_from(Data, DataAnnotation, data_annotation_on, isouter=True)
             .join_from(
@@ -396,6 +399,8 @@ class ModificationService:
             .join_from(Data, Dataset, Data.inst_dataset)
             .join_from(Dataset, DetectionTechnology, Dataset.inst_technology)
             .join_from(Dataset, Organism, Dataset.inst_organism)
+            # callers filter on Dataset.assembly_id: assembly is read once
+            .join_from(Dataset, Assembly, Dataset.inst_assembly)
         )
         return query
 

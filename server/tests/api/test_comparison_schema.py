@@ -43,9 +43,7 @@ class TestComparisonSchema:
 
     def test_uploaded_euf_file(self, client, mock_services, operation):  # noqa: F811
         response = client.get(
-            prefix_url(
-                operation, ["datasetidBxx"], upload=UPLOAD, euf=True, taxa_id=9606
-            )
+            prefix_url(operation, ["datasetidBxx"], upload=UPLOAD, euf=True)
         )
         validate(SCHEMA, response, 200)
 

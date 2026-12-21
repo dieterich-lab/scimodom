@@ -97,11 +97,11 @@ import img2 from '@/assets/images/docs/about2.png'
       Assembly
     </p>
     <p class="indent-4 text-lg leading-relaxed mt-2 mb-2">
-      Only one genome assembly version per species is used in Sci-ModoM. Dataset that do not match
-      the database assembly version are lifted over. Only chromosome-level information is
-      considered; unassigned contigs or scaffolds are discarded.
+      Datasets are stored on the genome assembly they were submitted on: more than one assembly per
+      species may be available, and records are searched and compared per assembly. Only
+      chromosome-level information is considered; unassigned contigs or scaffolds are discarded.
       <Message severity="info" :closable="false"
-        >Sci-ModoM currently uses human GRCh38 and mouse GRCm39</Message
+        >The assemblies in use are listed on the main page</Message
       >
     </p>
     <p class="indent-4 text-xl leading-relaxed mt-12 mb-2">

@@ -92,14 +92,15 @@ function getDataset(index: number): Dataset {
     tech: 'tech',
     taxa_short_name: 'taxa',
     taxa_id: 7,
-    cto: 'cto'
+    cto: 'cto',
+    assembly_id: 1,
+    assembly_name: 'GRCh38'
   }
 }
 
 test('getCompareParams - upload', () => {
   const result = getCompareParams(
     {
-      taxaId: 7,
       datasets: [getDataset(1), getDataset(2)],
       remainingDatasets: []
     },
@@ -118,15 +119,13 @@ test('getCompareParams - upload', () => {
     upload: 'fileId1',
     uploadName: 'file1.bedrmod',
     strandAware: false,
-    euf: true,
-    taxaId: 7
+    euf: true
   })
 })
 
 test('getCompareParams - internal', () => {
   const result = getCompareParams(
     {
-      taxaId: 7,
       datasets: [getDataset(1)],
       remainingDatasets: []
     },
@@ -141,7 +140,6 @@ test('getCompareParams - internal', () => {
   expect(result).toStrictEqual({
     reference: ['d1'],
     comparison: ['d2', 'd3'],
-    strandAware: true,
-    taxaId: 7
+    strandAware: true
   })
 })

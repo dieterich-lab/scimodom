@@ -21,7 +21,7 @@ paths:
         - $ref: "#/components/parameters/byQueryParam"
         - $ref: "#/components/parameters/formatQueryParam"
         - $ref: "#/components/parameters/rnaTypeQueryParam"
-        - $ref: "#/components/parameters/taxaIdQueryParam"
+        - $ref: "#/components/parameters/assemblyQueryParam"
         - $ref: "#/components/parameters/modificationQueryParam"
         - $ref: "#/components/parameters/organismQueryParam"
         - $ref: "#/components/parameters/technologyQueryParam"
@@ -47,7 +47,7 @@ paths:
                 description: >-
                   CSV with header row: chrom, chromStart, chromEnd, name, score,
                   strand, coverage, frequency, EUFID, Technology, Organism,
-                  Cell/Tissue, Feature, Gene, Biotype
+                  Assembly, Cell/Tissue, Feature, Gene, Biotype
         "400":
           $ref: "#/components/responses/ClientResponseException400"
         "404":
@@ -80,10 +80,10 @@ paths:
         - Site
       summary: Get modification site
       description: >-
-        Records at exactly these coordinates, on this strand, for this
-        taxon.
+        Records at exactly these coordinates, on this strand, on this
+        assembly.
       parameters:
-        - $ref: "#/components/parameters/taxaIdQueryParam"
+        - $ref: "#/components/parameters/assemblyQueryParam"
         - $ref: "#/components/parameters/chromRequiredQueryParam"
         - $ref: "#/components/parameters/chromStartRequiredQueryParam"
         - $ref: "#/components/parameters/chromEndRequiredQueryParam"
@@ -127,7 +127,7 @@ paths:
       description: Genomic sequence context centered on a modification site
       parameters:
         - $ref: "#/components/parameters/windowQueryParam"
-        - $ref: "#/components/parameters/taxaIdQueryParam"
+        - $ref: "#/components/parameters/assemblyQueryParam"
         - $ref: "#/components/parameters/chromRequiredQueryParam"
         - $ref: "#/components/parameters/chromStartRequiredQueryParam"
         - $ref: "#/components/parameters/chromEndRequiredQueryParam"
@@ -153,7 +153,7 @@ paths:
         that may be affected by a modification site
       parameters:
         - $ref: "#/components/parameters/targetQueryParam"
-        - $ref: "#/components/parameters/taxaIdQueryParam"
+        - $ref: "#/components/parameters/assemblyQueryParam"
         - $ref: "#/components/parameters/chromRequiredQueryParam"
         - $ref: "#/components/parameters/chromStartRequiredQueryParam"
         - $ref: "#/components/parameters/chromEndRequiredQueryParam"
@@ -200,13 +200,16 @@ components:
       schema:
         type: string
       description: RNA type identifier
-    taxaIdQueryParam:
+    assemblyQueryParam:
       in: query
-      name: taxaId
+      name: assembly
       required: true
       schema:
-        type: integer
-      description: NCBI taxon
+        type: string
+      description: >-
+        Assembly name, e.g. GRCh38 (exact match). Assembly names are
+        unique, the organism follows from it
+        (see `GET /catalogs/annotations`)
     taxaIdOptionalQueryParam:
       in: query
       name: taxaId
@@ -443,6 +446,7 @@ components:
               - reference_id
               - tech
               - taxa_id
+              - assembly_name
               - cto
               - gene_id
               - gene_name
@@ -485,6 +489,9 @@ components:
               taxa_id:
                 type: integer
                 description: NCBI taxon
+              assembly_name:
+                type: string
+                description: Assembly the record is on
               cto:
                 type: string
                 description: Cell, tissue, or organism

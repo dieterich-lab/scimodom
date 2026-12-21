@@ -4,7 +4,6 @@ import pytest
 from flask import Flask
 from flask_jwt_extended import JWTManager, create_access_token
 from scimodom.api.dataset import dataset_api
-from scimodom.services.assembly import LiftOverError
 from scimodom.services.exporter import Exporter, NoSuchDataset
 from scimodom.services.validator import (
     DatasetExistsError,
@@ -224,12 +223,6 @@ def test_add_dataset(authenticated_client, dataset_mocks):
             "message",
             "Invalid bedRMod format specifications.\nToo many skipped records: error\n"
             "Consult the documentation (Dataset upload errors) for more information.",
-        ),
-        (
-            LiftOverError,
-            500,
-            "",
-            "Liftover failed. Contact our support team.",
         ),
     ],
 )

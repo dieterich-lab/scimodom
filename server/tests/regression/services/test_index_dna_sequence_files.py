@@ -60,7 +60,7 @@ def test_index_dna_sequence_file(
     assert Path(d, filen).read_bytes()[4:] != BGZF_MAGIC
 
     file_service = _get_file_service(Session, tmp_path)
-    file_service.index_dna_sequence_file(9606, "1")
+    file_service.index_dna_sequence_file(9606, "1", "GRCh38")
 
     _assert_is_bgzf(Path(d, filen))
     # random access works with the index, and the sequence is unchanged

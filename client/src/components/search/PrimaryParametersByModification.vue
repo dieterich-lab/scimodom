@@ -2,7 +2,7 @@
 import { ref, onMounted, computed } from 'vue'
 import {
   type ModificationType,
-  type Cto,
+  type CtoInAssembly,
   type Technology,
   getSelectionsByIds
 } from '@/services/selection'
@@ -18,7 +18,7 @@ const emit = defineEmits<{
 const modificationIds = ref<number[]>([])
 
 const selectedModificationType = ref<ModificationType>()
-const selectedCto = ref<Cto>()
+const selectedCto = ref<CtoInAssembly>()
 const selectedTechnologies = ref<Technology[]>([])
 const results = ref<PrimarySearchParameters | null>(null)
 
@@ -59,7 +59,8 @@ async function reportResults(technologies: Technology[]) {
     const selections = await getSelectionsByIds(
       selectedModificationType.value.modification_id,
       selectedCto.value.organism_id,
-      technologies.map((x) => x.technology_id)
+      technologies.map((x) => x.technology_id),
+      selectedCto.value.assembly.id
     )
     results.value = {
       selections,
@@ -99,6 +100,7 @@ async function reportResults(technologies: Technology[]) {
         v-model="selectedTechnologies"
         :modification-ids="modificationIds"
         :organism-id="selectedCto?.organism_id"
+        :assembly-id="selectedCto?.assembly.id"
         placeholder="3. Select technology"
         :disabled="disableTechnologySelection"
         @change="reportResults"

@@ -5,12 +5,13 @@ import re
 import csv
 from typing import Generator
 
-from sqlalchemy import select, func, exists
+from sqlalchemy import select, exists
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
 
 from scimodom.database.database import get_session
 from scimodom.database.models import (
+    Assembly,
     Dataset,
     DatasetModificationAssociation,
     DetectionTechnology,
@@ -20,7 +21,11 @@ from scimodom.database.models import (
     Project,
     ProjectSelection,
 )
-from scimodom.services.annotation import get_annotation_service, AnnotationService
+from scimodom.services.annotation import (
+    get_annotation_service,
+    AnnotationNotFoundError,
+    AnnotationService,
+)
 from scimodom.services.assembly import (
     get_assembly_service,
     AssemblyService,
@@ -38,18 +43,29 @@ from scimodom.utils.specs.enums import AnnotationSource
 logger = logging.getLogger(__name__)
 
 
-@dataclass
-class _ReadOnlyImportContext:
-    taxa_id: int
+@dataclass(kw_only=True)
+class _ImportContext:
+    # the assembly the records are on: as submitted for a dataset, that
+    # of the reference datasets for a comparison (after liftover, if any)
     assembly_id: int
-
-    is_liftover: bool = False
     chromosomes: dict[str, str | int] = field(default_factory=dict)
     modification_names: dict[str, dict[str, str | int]] = field(default_factory=dict)
 
 
 @dataclass(kw_only=True)
-class _DatasetImportContext(_ReadOnlyImportContext):
+class _ReadOnlyImportContext(_ImportContext):
+    # the assembly the records are lifted over from to assembly_id, set
+    # once a chain is found; None if they are on assembly_id
+    liftover_from: str | None = None
+
+    @property
+    def is_liftover(self) -> bool:
+        return self.liftover_from is not None
+
+
+@dataclass(kw_only=True)
+class _DatasetImportContext(_ImportContext):
+    # records are never lifted over: they are stored on assembly_id
     project_id: str
     dataset_id: str
     title: str
@@ -59,10 +75,6 @@ class _DatasetImportContext(_ReadOnlyImportContext):
     annotation_source: AnnotationSource
     dry_run_flag: bool
     update_flag: bool
-    # the assembly the records are stored on: the current assembly of
-    # the taxon, after liftover if needed. Without liftover, this is
-    # assembly_id; it goes with the liftover on upload (patch 3)
-    data_assembly_id: int | None = None
 
 
 class SpecsError(Exception):
@@ -94,8 +106,8 @@ class SelectionNotFoundError(Exception):
     """Exception for inconsistent import.
 
     Handles Dataset instantiation with a choice of
-    modification, organism, and technology (selection)
-    that is not available for the project.
+    modification, organism, technology, and assembly
+    (selection) that is not available for the project.
     """
 
     pass
@@ -123,8 +135,8 @@ class ValidatorService:
     """Provide a validator service for data import.
 
     Provide an import context and helper methods to
-    perform validation and, where relevant, lift over
-    during data import (EU-formatted or bedRMod files).
+    perform validation and, where relevant (read-only import),
+    lift over during data import (EU-formatted or bedRMod files).
 
     :param session: SQLAlchemy ORM session
     :param annotation_service: Annotation service instance
@@ -159,7 +171,7 @@ class ValidatorService:
         self._name_map: dict[str, dict[str, str]]
 
     def create_read_only_import_context(
-        self, importer: EufImporter, taxa_id: int, **kwargs
+        self, importer: EufImporter, assembly: Assembly
     ) -> None:
         """Create a minimal context for data import.
 
@@ -167,29 +179,34 @@ class ValidatorService:
         to the database is not intended. This is used
         e.g. to import data for the Comparison View.
 
-        The assembly of the file header must exist: assemblies
-        are added by administrators (flask assembly add), never
-        as a side effect of an import.
+        Records are imported on the given assembly. If the file header
+        names another assembly of the same organism, the records are
+        lifted over, which requires a chain file from that assembly
+        to the given one.
 
         :param importer: BED importer
         :type importer: EufImporter
-        :param taxa_id: Taxonomy ID
-        :type taxa_id: int
-        :raises DatasetImportError: If the assembly does not exist
+        :param assembly: Assembly to import the records on
+        :type assembly: Assembly
+        :raises DatasetHeaderError: If the organism does not match
+        :raises DatasetImportError: If the records cannot be lifted over
         """
         self._sanitize_header(importer)
-        self._sanitize_taxa_id(taxa_id)
+        self._sanitize_taxa_id(assembly.taxa_id)
         assembly_name = self._read_header["assembly_name"]
-        try:
-            assembly = self._assembly_service.get_by_taxa_and_name(
-                taxa_id, assembly_name
-            )
-        except NoResultFound as exc:
-            raise DatasetImportError(
-                f"Unknown assembly '{assembly_name}' for organism '{taxa_id}'."
-            ) from exc
-        kwargs = {**kwargs, "taxa_id": taxa_id, "assembly_id": assembly.id}
-        self._ro_context = _ReadOnlyImportContext(**kwargs)
+        liftover_from = None
+        if assembly_name != assembly.name:
+            if not self._assembly_service.has_chain(assembly_name, assembly):
+                raise DatasetImportError(
+                    f"Cannot lift over from '{assembly_name}' to "
+                    f"'{assembly.name}': no such chain."
+                )
+            liftover_from = assembly_name
+        self._ro_context = _ReadOnlyImportContext(
+            assembly_id=assembly.id,
+            liftover_from=liftover_from,
+            chromosomes=self._get_chromosomes(assembly),
+        )
         self._sanitize_read_only_import_context()
 
     def create_import_context(self, importer: EufImporter, **kwargs) -> None:
@@ -201,10 +218,9 @@ class ValidatorService:
         :type importer: EufImporter
         """
         self._sanitize_header(importer)
-        taxa_id = self._get_validated_taxa_id(
+        self._sanitize_organism_and_assembly(
             kwargs["assembly_id"], kwargs["organism_id"]
         )
-        kwargs = {**kwargs, "taxa_id": taxa_id}
         self._context = _DatasetImportContext(**kwargs)
         self._sanitize_import_context()
 
@@ -256,7 +272,7 @@ class ValidatorService:
         :param context: Import context
         :type 2context: _ReadOnlyImportContext | _DatasetImportContext
         """
-        if context.is_liftover:
+        if isinstance(context, _ReadOnlyImportContext) and context.is_liftover:
             for record in self._do_lift_over(importer, context):
                 yield record
         else:
@@ -275,7 +291,7 @@ class ValidatorService:
             importer.report_error(f"Unrecognized name: {record.name}.")
             return False
         if check_range:
-            # only for coordinates of the current assembly
+            # only for coordinates on the assembly of the context
             if record.end > context.chromosomes.get(record.chrom):
                 importer.report_error(
                     f"Invalid coordinates: chromEnd {record.end} is greater "
@@ -365,27 +381,31 @@ class ValidatorService:
                 f"Expected {input_taxa_id} for 'organism'; got {taxa_id} from file header."
             )
 
-    def _sanitize_assembly(
-        self, context: _ReadOnlyImportContext | _DatasetImportContext
-    ) -> tuple[bool, list[str], dict[str, int]]:
-        assembly = self._assembly_service.get_by_id(context.assembly_id)
+    def _get_chromosomes(self, assembly: Assembly) -> dict[str, int]:
+        return {
+            chrom["chrom"]: chrom["size"]
+            for chrom in self._assembly_service.get_chroms(assembly)
+        }
+
+    def _sanitize_assembly(self) -> None:
+        # records are stored on the assembly they were submitted on,
+        # which must have a current annotation for their source
+        assembly = self._assembly_service.get_by_id(self._context.assembly_id)
         assembly_name = self._read_header["assembly_name"]
         if assembly.name != assembly_name:
             raise DatasetHeaderError(
                 f"Expected {assembly.name} for 'assembly'; got {assembly_name} from file header."
             )
-        is_liftover = not self._assembly_service.is_current_assembly(assembly)
-        chromosomes = {
-            chrom["chrom"]: chrom["size"]
-            for chrom in self._assembly_service.get_chroms(assembly.taxa_id)
-        }
-        return is_liftover, chromosomes
+        source = self._context.annotation_source
+        try:
+            self._annotation_service.get_current(source, assembly.id)
+        except AnnotationNotFoundError:
+            raise DatasetImportError(
+                f"Assembly '{assembly.name}' has no current {source.value} annotation."
+            ) from None
+        self._context.chromosomes = self._get_chromosomes(assembly)
 
     def _sanitize_read_only_import_context(self) -> None:
-        (
-            self._ro_context.is_liftover,
-            self._ro_context.chromosomes,
-        ) = self._sanitize_assembly(self._ro_context)
         # dict value (int) unused for read-only import context
         self._ro_context.modification_names = {
             name_map["name"]: {
@@ -396,13 +416,7 @@ class ValidatorService:
         }
 
     def _sanitize_import_context(self) -> None:
-        (
-            self._context.is_liftover,
-            self._context.chromosomes,
-        ) = self._sanitize_assembly(self._context)
-        self._context.data_assembly_id = self._assembly_service.get_current(
-            self._context.taxa_id
-        ).id
+        self._sanitize_assembly()
         is_found = self._session.query(
             exists().where(Project.id == self._context.project_id)
         ).scalar()
@@ -457,8 +471,8 @@ class ValidatorService:
         """Validate the selections of a dataset against its project.
 
         Datasets can only be added to a project for the combinations of
-        modification, organism, and technology that are declared for
-        the project (project selection). The corresponding selection
+        modification, organism, technology, and assembly that are declared
+        for the project (project selection). The corresponding selection
         itself is created on import, if needed.
         """
         found = set(
@@ -467,6 +481,7 @@ class ValidatorService:
                     ProjectSelection.project_id == self._context.project_id,
                     ProjectSelection.organism_id == self._context.organism_id,
                     ProjectSelection.technology_id == self._context.technology_id,
+                    ProjectSelection.assembly_id == self._context.assembly_id,
                     ProjectSelection.modification_id.in_(
                         self._context.modification_ids
                     ),
@@ -483,33 +498,39 @@ class ValidatorService:
         if missing:
             technology = self._get_technology(self._context.technology_id)
             organism = self._get_organism(self._context.organism_id)
+            assembly = self._assembly_service.get_by_id(self._context.assembly_id)
             raise SelectionNotFoundError(
                 f"Selection with {', '.join(missing)}, {organism.cto}, and "
-                f"{technology.tech} ({organism.taxa_id}) is not available "
-                f"for project '{self._context.project_id}'."
+                f"{technology.tech} ({organism.taxa_id}, {assembly.name}) is not "
+                f"available for project '{self._context.project_id}'."
             )
 
     def _check_for_duplicate_dataset(self) -> None:
-        dataset_id = self._session.execute(
-            select(func.distinct(Dataset.id))
-            .join(
-                DatasetModificationAssociation,
-                Dataset.associations,
-                isouter=True,
+        """A dataset is a duplicate of another if they have the same
+        project, title, organism, technology, assembly, and exactly the
+        same modifications. The records are not compared."""
+        candidates = (
+            self._session.execute(
+                select(Dataset.id).where(
+                    Dataset.project_id == self._context.project_id,
+                    Dataset.title == self._context.title,
+                    Dataset.organism_id == self._context.organism_id,
+                    Dataset.technology_id == self._context.technology_id,
+                    Dataset.assembly_id == self._context.assembly_id,
+                )
             )
-            .where(
-                Dataset.project_id == self._context.project_id,
-                Dataset.title == self._context.title,
-                DatasetModificationAssociation.modification_id.in_(
-                    self._context.modification_ids
-                ),
-                Dataset.organism_id == self._context.organism_id,
-                Dataset.technology_id == self._context.technology_id,
-            )
-        ).scalar_one_or_none()
-        if dataset_id:
+            .scalars()
+            .all()
+        )
+        modification_ids = set(self._context.modification_ids)
+        duplicates = sorted(
+            dataset_id
+            for dataset_id in candidates
+            if set(self._get_modification_associations(dataset_id)) == modification_ids
+        )
+        if duplicates:
             raise DatasetExistsError(
-                f"Suspected duplicate dataset '{dataset_id}' "
+                f"Suspected duplicate dataset '{', '.join(duplicates)}' "
                 f"(SMID '{self._context.project_id}'), "
                 f"and title '{self._context.title}'."
             )
@@ -535,6 +556,7 @@ class ValidatorService:
             "title": self._context.title,
             "organism_id": self._context.organism_id,
             "technology_id": self._context.technology_id,
+            "assembly_id": self._context.assembly_id,
         }
         for column, value in context_fields.items():
             _compare(column, getattr(dataset, column), value)
@@ -596,7 +618,9 @@ class ValidatorService:
     def _get_organism(self, idx: int) -> Organism:
         return self._session.get_one(Organism, idx)
 
-    def _get_validated_taxa_id(self, assembly_id: int, organism_id: int) -> int:
+    def _sanitize_organism_and_assembly(
+        self, assembly_id: int, organism_id: int
+    ) -> None:
         try:
             assembly = self._assembly_service.get_by_id(assembly_id)
         except NoResultFound:
@@ -609,9 +633,7 @@ class ValidatorService:
             raise DatasetImportError(
                 f"No such assembly {assembly.name} for organism {organism.taxa_id}."
             )
-        taxa_id = assembly.taxa_id
-        self._sanitize_taxa_id(taxa_id)
-        return taxa_id
+        self._sanitize_taxa_id(assembly.taxa_id)
 
     def _do_direct_import(
         self,
@@ -625,7 +647,7 @@ class ValidatorService:
     def _do_lift_over(
         self,
         importer: EufImporter,
-        context: _ReadOnlyImportContext | _DatasetImportContext,
+        context: _ReadOnlyImportContext,
     ) -> Generator[EufRecord, None, None]:
         def generator():
             for record in importer.parse():
@@ -633,15 +655,14 @@ class ValidatorService:
                     yield record
 
         assembly = self._assembly_service.get_by_id(context.assembly_id)
-        current_assembly_name = self._assembly_service.get_name_for_version(
-            assembly.taxa_id
-        )
         logger.info(
-            f"Lifting over from {assembly.name} to {current_assembly_name}. "
+            f"Lifting over from {context.liftover_from} to {assembly.name}. "
             "Overwriting thick coordinates with new start and end values."
         )
         raw_file = self._bedtools_service.create_temp_euf_file(generator())
-        with self._assembly_service.create_lifted_file(assembly, raw_file) as fh:
+        with self._assembly_service.create_lifted_file(
+            context.liftover_from, assembly, raw_file
+        ) as fh:
             lifted_importer = EufImporter(stream=fh, source=fh.name)
             for lifted_record in lifted_importer.parse():
                 # CrossMap updates "chrom", "start", "end", and "strand" only

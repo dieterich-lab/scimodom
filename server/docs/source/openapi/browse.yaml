@@ -29,10 +29,11 @@ paths:
         - Browse
       summary: Get selections per project
       description: >-
-        Combinations of modification, organism, and technology for which
-        datasets can be added to the project. The response is the same as
-        `GET /catalogs/selections`, except that `selection_id` is null if
-        no dataset with this selection has been uploaded yet.
+        Combinations of modification, organism, technology, and assembly
+        for which datasets can be added to the project. The response is
+        the same as `GET /catalogs/selections`, except that
+        `selection_id` is null if no dataset with this selection has been
+        uploaded yet.
       parameters:
         - in: path
           name: project_id
@@ -151,6 +152,8 @@ components:
           - rna_type
           - rna_type_name
           - selection_id
+          - assembly_id
+          - assembly_name
           - taxa_id
           - taxa_name
           - taxa_short_name
@@ -193,7 +196,12 @@ components:
             nullable: true
             description: >-
               Selection identifier; null if there is no dataset yet
-              with this combination (the selection does not exist)
+          assembly_id:
+            type: integer
+            description: Assembly the records are submitted on
+          assembly_name:
+            type: string
+            description: Assembly name
           taxa_id:
             type: integer
             description: NCBI taxon

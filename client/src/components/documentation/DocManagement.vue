@@ -120,10 +120,11 @@ import img6 from '@/assets/images/docs/management6.png'
       well-annotated bedRMod file.
     </p>
     <p class="indent-4 text-lg leading-relaxed mt-2 mb-2">
-      If you get a <span class="italic">Liftover failed</span> error, it is likely that your data
-      could not be lifted over (too many unmapped records). Since your data has by then been
-      validated for organism, assembly, missing records, <span class="italic">etc.</span>, this is
-      unlikely to happen. Please contact us in such cases.
+      Records are not lifted over: the assembly of the file header (<span class="italic"
+        >#assembly</span
+      >) must be the assembly of the organism selected in the form, e.g. GRCh38 for "HeLa · H.
+      sapiens (GRCh38)". The organisms and assemblies offered are those declared for your project;
+      contact us to add another one.
     </p>
   </div>
 </template>

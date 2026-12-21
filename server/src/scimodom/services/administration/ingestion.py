@@ -233,11 +233,17 @@ class ProjectIngestionService:
         """
         for metadata in template.metadata:
             organism = metadata.organism
+            not_found = AssemblyNotFoundError(
+                f"No such assembly '{organism.assembly_name}' "
+                f"for organism '{organism.taxa_id}'"
+            )
             try:
                 if organism.assembly_id is None:
-                    assembly = self._assembly_service.get_by_taxa_and_name(
-                        organism.taxa_id, organism.assembly_name
+                    assembly = self._assembly_service.get_by_name(
+                        organism.assembly_name
                     )
+                    if assembly.taxa_id != organism.taxa_id:
+                        raise not_found
                     organism.assembly_id = assembly.id
                 else:
                     assembly = self._assembly_service.get_by_id(organism.assembly_id)
@@ -250,10 +256,7 @@ class ProjectIngestionService:
                             f"not {organism.assembly_name} for {organism.taxa_id}"
                         )
             except NoResultFound as exc:
-                raise AssemblyNotFoundError(
-                    f"No such assembly '{organism.assembly_name}' "
-                    f"for organism '{organism.taxa_id}'"
-                ) from exc
+                raise not_found from exc
 
     # project
 

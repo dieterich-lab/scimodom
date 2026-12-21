@@ -79,8 +79,9 @@ In the background, the following standard template is created:
 
 .. admonition:: For maintainers
 
-   The combinations of modification, organism, and technology given in ``metadata`` are the *selections* of the project: a dataset can only be
+   The combinations of modification, organism, technology, and assembly given in ``metadata`` are the *selections* of the project: a dataset can only be
    added to the project for one of these combinations (additional selections can be added using the CLI command ``flask project add-selection``).
+   The assembly of a selection must have a current annotation for the source of its RNA type.
 
 Dataset upload
 ^^^^^^^^^^^^^^
@@ -137,21 +138,41 @@ This section presents a general explanation how assemblies and annotations are h
 This is currently only valid for Ensembl releases. The current release and destinations for Ensembl services are defined in an Ensembl
 enumeration in `scimodom.utils.specs.enums.Ensembl <https://github.com/dieterich-lab/scimodom/blob/23e7d2bc872343517e981613d5f847a4cfa2292e/server/src/scimodom/utils/specs/enums.py>`_.
 
-Assemblies and annotations for the current version must be available, see `Flask CLI Setup <https://dieterich-lab.github.io/scimodom/flask.html#assembly-and-annotation>`_.
+Assemblies and annotations are added by command, see `Flask CLI Setup <https://dieterich-lab.github.io/scimodom/flask.html#assembly-and-annotation>`_.
 
 Assembly
 ^^^^^^^^
 
-Available assemblies for different organisms are grouped into an ``assembly_version``, which defines the assemblies used in **Sci-ModoM** (w/o patch number/minor release). This version is recorded in a table of the same name. Assemblies are *tagged* by version numbers, in case more than one is available per organism. The current ``assembly_version`` prevails. The Ensembl snapshot the assembly files were obtained from is recorded in the assembly manifest.
+Several assemblies of an organism may exist, and none is *current*: records are stored, searched, and compared on the
+assembly they were submitted on. The Ensembl snapshot the files of an assembly were obtained from is recorded in its
+manifest. An assembly exists in the database only once its files exist.
 
 How does it work?
 
-* When a new project is added, assembly information is required. If the assembly is already available, nothing is done. If not, a new
-  assembly is added. This has no effect on the database ``assembly_version``, but merely downloads chain files allowing to lift over
-  data to the current ``assembly_version``. Chain files are stored with their target assembly, under ``chain/``, *e.g.*
-  ``assembly/Homo_sapiens/GRCh38/chain/GRCh37_to_GRCh38.chain.gz``. If a download fails, only the file being created is removed.
-  Chain files at their former location, with their source assembly (*e.g.* ``assembly/Homo_sapiens/GRCh37/GRCh37_to_GRCh38.chain.gz``),
-  are not used, and must be moved once, *e.g.* from the data directory:
+* An assembly accepts records once it has a current annotation for the source of their RNA type (see below). Adding
+  it is the responsibility of the administrator (``flask annotation add``; ``flask assembly list`` shows the current
+  annotations of each assembly). Project selections (project template, ``flask project add-selection``) and dataset
+  upload require it, and it is checked there; search, comparison, and browsing use datasets and selections, which only
+  exist on such assemblies.
+
+* The API does not list assemblies, but current annotations (``GET /catalogs/annotations``): an assembly is available for
+  an RNA type if it has a current annotation for its source (``rnaType``), and the project request form only offers
+  those. An assembly without any current annotation, *e.g.* a legacy row, is not listed. The ``state`` of an annotation
+  is ``live`` if it annotates datasets (on its assembly, of an RNA type using its source), ``ready`` if not yet. Each project selection names its assembly: the upload form offers the organisms of the
+  project selections with their assembly, *e.g.* "HeLa · H. sapiens (GRCh38)".
+
+* On upload, the ``#assembly`` header of the bedRMod file must be the assembly of the selected project selection, and
+  that assembly must have a current annotation for the source of the RNA type. Records are not lifted over on upload.
+
+* In the comparison view, the reference datasets must be on one assembly, the assembly of the comparison. Comparison
+  datasets must be on it. An uploaded bedRMod file on another assembly of the organism is lifted over to it, which
+  requires a chain file to that assembly; a BED6 file is taken to be on it.
+
+* Chain files are stored with their target assembly, under ``chain/``, *e.g.*
+  ``assembly/Homo_sapiens/GRCh38/chain/GRCh37_to_GRCh38.chain.gz``, and are added with it (``flask assembly add``). If a
+  download fails, only the file being created is removed. Chain files at their former location, with their source
+  assembly (*e.g.* ``assembly/Homo_sapiens/GRCh37/GRCh37_to_GRCh38.chain.gz``), are not used, and must be moved once,
+  *e.g.* from the data directory:
 
   .. code-block:: bash
 
@@ -169,8 +190,21 @@ How does it work?
 
   Source assembly directories left empty can then be removed (``find . -mindepth 2 -maxdepth 2 -type d -empty -delete``).
 
-* During data upload, records from contigs/scaffolds are discarded (only records from chromosomes are kept). Dataset that are not matching
-  the current database ``assembly_version`` are lifted over.
+* During data upload, records from contigs/scaffolds are discarded (only records from chromosomes are kept).
+
+* Assembly records left from the former schema, kept only to lift over from (*e.g.* GRCh37 without files), have no
+  current annotation and no datasets. They can be removed once no dataset, selection, or annotation
+  references them, *e.g.*
+
+  .. code-block:: mysql
+
+      delete from assembly
+      where id not in (select assembly_id from current_annotation)
+        and id not in (select assembly_id from annotation)
+        and id not in (select assembly_id from dataset)
+        and id not in (select assembly_id from selection);
+
+  The files of an assembly, if any, are not removed by this query.
 
 .. important::
 
@@ -218,7 +252,7 @@ database half-migrated.
 
 A downgrade restores exactly what the upgrade found, or refuses with a message naming the cause; it never invents
 values. Some data cannot be represented in an older schema, *e.g.* once an assembly has two annotations of a source, or
-records on an assembly that is not current. From then on, the downgrade refuses, and the way back is the backup taken
+an organism has records on two assemblies. From then on, the downgrade refuses, and the way back is the backup taken
 before upgrading: always back up the database (and the data directory) before upgrading production.
 
 Downgrading below the current annotation pointer (revision ``467b6ad166f3``) requires the annotation version tag of the
@@ -231,6 +265,19 @@ former schema, *e.g.* that of the setup file *annotation_version.csv*:
 It refuses if an annotation is not current, if records are on an assembly that is not the current one of their taxon,
 or if a release is not an integer. Downgrading below the integer gene key (revision ``d16c5eac3093``) refuses if a gene
 identifier is in more than one annotation.
+
+Downgrading below the removal of the current assembly (revision ``c93dc0cd7eee``) requires the assembly version tag of
+the former schema, *e.g.* that of the setup file *assembly_version.csv*, unless there is no assembly:
+
+.. code-block:: bash
+
+    alembic -x assembly_version=K9FeTPiZ4abQ downgrade d16c5eac3093
+
+The upgrade gives each project selection the current assembly of its taxon (``project_selection.assembly_id``), and
+refuses if a taxon with project selections has no current assembly, or more than one. On downgrade, the assemblies
+with a current annotation, a dataset, a selection, or a project selection get the tag (they are *current*); the others
+get the placeholder ``NOTCURRENT00``. It refuses if an organism has more than one such assembly, or if a project
+selection is declared on more than one assembly.
 
 The round trip of these revisions is tested on MariaDB (``-m mariadb``, *tests/integration/migrations*).
 

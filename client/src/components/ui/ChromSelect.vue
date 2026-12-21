@@ -2,13 +2,13 @@
 import { ref, watch } from 'vue'
 import Dropdown from 'primevue/dropdown'
 import { useDialogState } from '@/stores/DialogState'
-import { type Chrom, getChromsByTaxaId } from '@/services/chrom'
+import { type Chrom, getChroms } from '@/services/chrom'
 import type { DropdownChangeEvent } from 'primevue/dropdown'
 import { trashRequestErrors } from '@/services/API'
 
 const props = withDefaults(
   defineProps<{
-    taxaId?: number
+    assemblyName?: string
     placeholder: string
     disabled: boolean
   }>(),
@@ -31,12 +31,12 @@ function change(e: DropdownChangeEvent) {
 }
 
 watch(
-  () => props.taxaId,
+  () => props.assemblyName,
   () => {
-    if (!props.taxaId) {
+    if (!props.assemblyName) {
       return
     }
-    getChromsByTaxaId(props.taxaId, dialogState)
+    getChroms(props.assemblyName, dialogState)
       .then((data) => (chroms.value = data))
       .catch((e) => {
         chroms.value = []

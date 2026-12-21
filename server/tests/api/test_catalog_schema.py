@@ -20,6 +20,7 @@ from scimodom.services.selection import SelectionService
 from scimodom.services.utilities import UtilitiesService
 from scimodom.utils.specs.enums import AnnotationSource, AssemblyFileType
 from tests.api.schematise import validate, client_fixture
+from tests.mocks.assembly import get_db_assembly_service
 
 SCHEMA = "catalog.yaml"
 
@@ -43,7 +44,9 @@ class MockFileService:
     )
 
     @staticmethod
-    def open_assembly_file(taxa_id: int, file_type: AssemblyFileType) -> StringIO:
+    def open_assembly_file(
+        taxa_id: int, file_type: AssemblyFileType, assembly_name: str
+    ) -> StringIO:
         if file_type == AssemblyFileType.MANIFEST:
             return StringIO(MockFileService.MANIFEST)
         return StringIO(MockFileService.CHROM_SIZES)
@@ -64,7 +67,11 @@ def services(Session, selection, mocker):
         "scimodom.api.helpers.validation.get_utilities_service",
         return_value=utilities_service,
     )
-    selection_service = SelectionService(Session(), gene_service=mocker.Mock())
+    selection_service = SelectionService(
+        Session(),
+        gene_service=mocker.Mock(),
+        assembly_service=get_db_assembly_service(Session()),
+    )
     mocker.patch(
         "scimodom.api.catalog.get_selection_service",
         return_value=selection_service,
@@ -103,6 +110,10 @@ def services(Session, selection, mocker):
         "scimodom.api.catalog.get_assembly_service",
         return_value=assembly_service,
     )
+    mocker.patch(
+        "scimodom.api.helpers.validation.get_assembly_service",
+        return_value=assembly_service,
+    )
     gene_service = GeneService(session=Session(), file_service=MockFileService())
     mocker.patch(
         "scimodom.api.catalog.get_gene_service",
@@ -138,30 +149,21 @@ def test_features_schema(client, services):
 
 
 def test_chroms_schema(client, services):
-    response = client.get(prefix_url("/chromosomes?taxaId=9606"))
+    response = client.get(prefix_url("/chromosomes?taxaId=9606&assembly=GRCh38"))
     assert response.json
     validate(SCHEMA, response, 200)
 
 
-@pytest.mark.parametrize("query", ["", "?taxaId=9606", "?current=true"])
-def test_assemblies_schema(client, services, query):
-    response = client.get(prefix_url(f"/assemblies{query}"))
-    assert response.json
-    validate(SCHEMA, response, 200)
-
-
-def test_assemblies_schema_without_manifest(client, services, mocker):
-    # `source` is null for an assembly installed before the manifest
-    # existed, and for every assembly kept only to lift over from
-    mocker.patch.object(
-        MockFileService, "open_assembly_file", side_effect=FileNotFoundError
-    )
-    response = client.get(prefix_url("/assemblies"))
-    assert all(assembly["source"] is None for assembly in response.json)
-    validate(SCHEMA, response, 200)
-
-
-@pytest.mark.parametrize("query", ["", "?taxaId=9606"])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        "?taxaId=9606",
+        "?taxaId=9606&assembly=GRCh38",
+        "?taxaId=9606&rnaType=WTS",
+        "?state=ready",
+    ],
+)
 def test_annotations_schema(client, services, query):
     response = client.get(prefix_url(f"/annotations{query}"))
     assert response.json

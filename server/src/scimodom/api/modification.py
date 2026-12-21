@@ -24,14 +24,15 @@ from scimodom.api.helpers import (
     get_optional_valid_features,
     get_optional_valid_taxa_id,
     get_response_from_pydantic_object,
+    get_valid_assembly,
     get_valid_coords,
     get_valid_rna_type,
     get_valid_selections,
     get_valid_strand,
     get_valid_target_type,
-    get_valid_taxa_id,
 )
-from scimodom.services.annotation import AnnotationService
+from scimodom.database.models import Assembly
+from scimodom.services.annotation import AnnotationNotFoundError, AnnotationService
 from scimodom.services.bedtools import BedToolsService, get_bedtools_service
 from scimodom.services.file import CacheNotAvailableException, get_file_service
 from scimodom.services.modification import (
@@ -59,6 +60,7 @@ FIELDS_TO_CSV_HEADER_MAP = {
     "dataset_id": "EUFID",
     "tech": "Technology",
     "taxa_id": "Organism",
+    "assembly_name": "Assembly",
     "cto": "Cell/Tissue",
     "feature": "Feature",
     "gene_name": "Gene",
@@ -134,7 +136,7 @@ def get_modification_records_count():
 def get_modification_sites():
     """Get modifications per site.
 
-    A site is given by taxon, coordinates, and strand.
+    A site is given by assembly, coordinates, and strand.
 
     :param request: The request with search parameters.
     :return: JSON object with all metadata associated with
@@ -145,15 +147,15 @@ def get_modification_sites():
     :statuscode 500: Internal Server Error
     """
     try:
-        taxa_id = get_valid_taxa_id()
-        coords = get_valid_coords(taxa_id)
+        assembly = get_valid_assembly()
+        coords = get_valid_coords(assembly)
         strand = get_valid_strand()
     except ClientResponseException as exc:
         return exc.response_tuple
 
     modification_service = get_modification_service()
     records = modification_service.get_modification_site(
-        taxa_id, coords.chrom, coords.start, coords.end, strand
+        assembly.id, coords.chrom, coords.start, coords.end, strand
     )
     records["records"] = [
         {**r, "strand": r["strand"].value} for r in records["records"]
@@ -195,9 +197,9 @@ def get_modification_site_context():
     :statuscode 500: Internal Server Error
     """
     try:
-        taxa_id = get_valid_taxa_id()
+        assembly = get_valid_assembly()
         context = get_non_negative_int("window")
-        coords = expand_coords_context(get_valid_coords(taxa_id), context)
+        coords = expand_coords_context(get_valid_coords(assembly), context)
         strand = get_valid_strand()
     except ClientResponseException as exc:
         return exc.response_tuple
@@ -207,14 +209,17 @@ def get_modification_site_context():
 
     try:
         fasta_file = file_service.get_assembly_file_path(
-            taxa_id, file_type=AssemblyFileType.DNA, chrom=coords.chrom
+            assembly.taxa_id,
+            file_type=AssemblyFileType.DNA,
+            assembly_name=assembly.name,
+            chrom=coords.chrom,
         )
         records = _get_bed6_records_from_request(coords, strand)
         seq_file = bedtools_service.getfasta(records, fasta_file, is_strand=True)
         sequence = file_service.read_sequence_context(seq_file)
     except FileNotFoundError:
         logger.warning(
-            f"Not implemented for taxon '{taxa_id}': returning empty context!"
+            f"Not implemented for assembly '{assembly.name}': returning empty context!"
         )
         sequence = ""
     return {"context": sequence}
@@ -253,8 +258,8 @@ class _ModificationContext:
     def __init__(self):
         self._target_type = get_valid_target_type()
         self._is_strand = True
-        self._taxa_id = get_valid_taxa_id()
-        self._coords = get_valid_coords(self._taxa_id)
+        self._assembly = get_valid_assembly()
+        self._coords = get_valid_coords(self._assembly)
         self._strand = get_valid_strand()
 
     def __enter__(self) -> Ctx:
@@ -262,11 +267,15 @@ class _ModificationContext:
         bedtools_service = get_bedtools_service()
         try:
             self._annotation_targets_file = file_service.open_annotation_targets_file(
-                self._taxa_id, self._target_type, chrom=self._coords.chrom
+                self._assembly.taxa_id,
+                self._assembly.name,
+                self._target_type,
+                chrom=self._coords.chrom,
             )
         except FileNotFoundError:
             logger.warning(
-                f"Not implemented for taxon '{self._taxa_id}': returning empty response!"
+                f"Not implemented for assembly '{self._assembly.name}': "
+                "returning empty response!"
             )
             temp_file = bedtools_service.create_temp_file_from_records([], sort=False)
             self._annotation_targets_file = file_service.open_file_for_reading(
@@ -306,7 +315,7 @@ def _get_modification_records(by_gene: bool) -> dict[str, Any]:
     modification_service = get_modification_service()
 
     rna_type = get_valid_rna_type()
-    taxa_id = get_valid_taxa_id()
+    assembly = get_valid_assembly()
 
     # TODO MS14
     try:
@@ -314,21 +323,21 @@ def _get_modification_records(by_gene: bool) -> dict[str, Any]:
     except NotImplementedError:
         raise ClientResponseException(501, f"rnaType '{rna_type}' not implemented")
 
-    search_query_params = _get_valid_search_query_params(taxa_id, by_gene)
+    search_query_params = _get_valid_search_query_params(assembly, by_gene)
     page_query_params = _get_valid_page_query_params()
 
     try:
         if by_gene:
             return modification_service.get_modification_records_by_gene(
                 annotation_source=annotation_source,
-                taxa_id=taxa_id,
+                assembly_id=assembly.id,
                 search_params=search_query_params,
                 page_params=page_query_params,
             )
-        modification_id, organism_id, technology_ids = get_valid_selections()
+        modification_id, organism_id, technology_ids = get_valid_selections(assembly)
         return modification_service.get_modification_records_by_selection(
             annotation_source=annotation_source,
-            taxa_id=taxa_id,
+            assembly_id=assembly.id,
             modification_id=modification_id,
             organism_id=organism_id,
             technology_ids=technology_ids,
@@ -337,6 +346,10 @@ def _get_modification_records(by_gene: bool) -> dict[str, Any]:
         )
     except MultiSortError as exc:
         raise ClientResponseException(400, str(exc)) from exc
+    except AnnotationNotFoundError as exc:
+        raise ClientResponseException(
+            404, f"No current annotation for assembly '{assembly.name}'"
+        ) from exc
 
 
 def _get_csv_from_modification_records(records):
@@ -353,7 +366,7 @@ def _get_csv_from_modification_records(records):
 
 
 def _get_valid_search_query_params(
-    taxa_id: int,
+    assembly: Assembly,
     by_gene: bool,
 ) -> SearchParams:
     gene_name = get_optional_str("geneName")
@@ -365,7 +378,7 @@ def _get_valid_search_query_params(
             "Too many parameters: use 'geneName' xor 'chrom'",
         )
 
-    coords = get_optional_valid_coords(taxa_id, chrom, is_bounded=by_gene)
+    coords = get_optional_valid_coords(assembly, chrom, is_bounded=by_gene)
 
     if by_gene and gene_name is None and coords.chrom is None:
         raise ClientResponseException(

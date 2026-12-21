@@ -52,13 +52,13 @@ const emptyMessage = computed(() =>
 const browseUrl = ref<string | null>(null)
 
 watch(
-  () => props.searchParameters?.taxa.taxa_id,
-  (taxaId) => {
+  () => props.searchParameters?.taxa.assembly.name,
+  (assemblyName) => {
     browseUrl.value = null
-    if (taxaId === undefined) {
+    if (assemblyName === undefined) {
       return
     }
-    getEnsemblBrowseUrl(taxaId)
+    getEnsemblBrowseUrl(assemblyName)
       .then((url) => (browseUrl.value = url))
       .catch((e) => trashRequestErrors(e))
   },

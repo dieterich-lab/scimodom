@@ -6,6 +6,7 @@ from flask_jwt_extended import JWTManager, create_access_token
 from scimodom.api.project import project_api
 from scimodom.services.project import ProjectService
 from scimodom.services.selection import SelectionService
+from tests.mocks.assembly import get_db_assembly_service
 
 SECRET_KEY = "test-secret-should-be-long-enough-to-avoid-warning"
 
@@ -50,7 +51,11 @@ def project_mocks(mocker):
 
 @pytest.fixture
 def services(Session, project_selection, mocker):
-    selection_service = SelectionService(Session(), gene_service=mocker.Mock())
+    selection_service = SelectionService(
+        Session(),
+        gene_service=mocker.Mock(),
+        assembly_service=get_db_assembly_service(Session()),
+    )
     project_service = ProjectService(
         session=Session(),
         file_service=mocker.Mock(),

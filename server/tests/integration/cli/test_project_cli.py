@@ -218,7 +218,9 @@ def _get_dataset_service(Session, tmp_path):
 
 def _get_selection_service(Session, tmp_path):
     return SelectionService(
-        session=Session(), gene_service=_get_gene_service(Session, tmp_path)
+        session=Session(),
+        gene_service=_get_gene_service(Session, tmp_path),
+        assembly_service=_get_assembly_service(Session, tmp_path),
     )
 
 
@@ -429,6 +431,8 @@ SELECTION_ARGS = [
     "9606",
     "--cto",
     "Cell type 1",
+    "--assembly",
+    "GRCh38",
     "--method",
     "Antibody-based sequencing",
     "--technology",
@@ -446,7 +450,9 @@ def test_add_selection(Session, test_runner, setup, project, mock_services):
 
     with Session() as session:
         rows = session.execute(select(ProjectSelection)).scalars().all()
-        assert [(r.project_id, r.modification_id) for r in rows] == [("12345678", 1)]
+        assert [(r.project_id, r.modification_id, r.assembly_id) for r in rows] == [
+            ("12345678", 1, 1)
+        ]
         # a selection exists only with data
         assert session.scalar(select(func.count()).select_from(Selection)) == 0
 
@@ -458,6 +464,30 @@ def test_add_selection_no_such_project(
     result = test_runner.invoke(args=args)
     assert result.exit_code == 1
     assert "No such SMID 'XXXXXXXX'" in caplog.text
+    with Session() as session:
+        assert session.scalar(select(func.count()).select_from(ProjectSelection)) == 0
+
+
+@pytest.mark.parametrize(
+    "assembly,message",
+    [
+        ("GRCm38", "No assembly 'GRCm38' for taxon '9606'."),
+        (
+            "GRCh37",
+            "Assembly 'GRCh37' has no current annotation for RNA type 'WTS'.",
+        ),
+    ],
+)
+def test_add_selection_invalid_assembly(
+    Session, test_runner, setup, project, mock_services, caplog, assembly, message
+):
+    args = SELECTION_ARGS.copy()
+    args[args.index("GRCh38")] = assembly
+    result = test_runner.invoke(
+        args=["project", "add-selection", "--yes", *args, "12345678"]
+    )
+    assert result.exit_code == 1
+    assert message in caplog.text + result.output
     with Session() as session:
         assert session.scalar(select(func.count()).select_from(ProjectSelection)) == 0
 

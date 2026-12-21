@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { type Taxa } from '@/services/taxa'
-import { getSelectionsByTaxaId } from '@/services/selection'
+import { type TaxaInAssembly, getSelectionsByAssemblyId } from '@/services/selection'
 import type { PrimarySearchParameters } from '@/utils/search'
 import TaxaSelection from '@/components/ui/TaxaSelection.vue'
 
@@ -9,12 +8,12 @@ const emit = defineEmits<{
   (e: 'change', params: PrimarySearchParameters): void
 }>()
 
-const selectedOrganism = ref<Taxa>()
+const selectedOrganism = ref<TaxaInAssembly>()
 
-async function selectTaxa(taxa?: Taxa) {
+async function selectTaxa(taxa?: TaxaInAssembly) {
   if (taxa) {
     emit('change', {
-      selections: await getSelectionsByTaxaId(taxa.taxa_id),
+      selections: await getSelectionsByAssemblyId(taxa.assembly.id),
       taxa,
       rna_type: 'WTS'
     })

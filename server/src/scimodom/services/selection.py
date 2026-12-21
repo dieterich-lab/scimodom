@@ -3,10 +3,13 @@ import logging
 from typing import Any
 
 from sqlalchemy import and_, select
+from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
 
 from scimodom.database.database import get_session
 from scimodom.database.models import (
+    Assembly,
+    CurrentAnnotation,
     Dataset,
     DatasetModificationAssociation,
     DetectionMethod,
@@ -20,27 +23,42 @@ from scimodom.database.models import (
     Taxa,
     Taxonomy,
 )
+from scimodom.services.annotation import RNA_TYPE_TO_ANNOTATION_SOURCE_MAP
+from scimodom.services.assembly import AssemblyService, get_assembly_service
 from scimodom.services.gene import GeneService, get_gene_service
 from scimodom.utils.dtos.project import ProjectMetaDataDto
 
 logger = logging.getLogger(__name__)
 
 
+class ProjectSelectionError(Exception):
+    """A project selection cannot be declared, e.g. its assembly cannot be used."""
+
+
 class SelectionService:
     """Provide a service to handle selections.
 
     :param session: SQLAlchemy ORM session
+    :param gene_service: Gene service
+    :param assembly_service: Assembly service
     """
 
-    def __init__(self, session: Session, gene_service: GeneService) -> None:
+    def __init__(
+        self,
+        session: Session,
+        gene_service: GeneService,
+        assembly_service: AssemblyService,
+    ) -> None:
         self._session = session
         self._gene_service = gene_service
+        self._assembly_service = assembly_service
 
     def get_selections(self) -> list[dict[str, Any]]:
         """Get all selections.
 
         Selections are defined by an association:
-        Modification, Organism, DetectionTechnology.
+        Modification, Organism, DetectionTechnology, and the
+        Assembly of the records.
 
         :return: Selected columns from various ORM models
         describing each selection in detail.
@@ -53,10 +71,10 @@ class SelectionService:
     def get_project_selections(self, project_id: str) -> list[dict[str, Any]]:
         """Get the selections of a project.
 
-        These are the combinations of modification, organism, and
-        technology for which datasets can be added to the project.
-        The result is the same as for get_selections, except that
-        the selection ID is None if the selection does not exist
+        These are the combinations of modification, organism,
+        technology, and assembly for which datasets can be added to the
+        project. The result is the same as for get_selections, except
+        that the selection ID is None if the selection does not exist
         (yet), i.e. if there is no dataset with this combination.
 
         NOTE: Return an empty list if the project_id does not exists
@@ -75,6 +93,7 @@ class SelectionService:
                     Selection.modification_id == ProjectSelection.modification_id,
                     Selection.organism_id == ProjectSelection.organism_id,
                     Selection.technology_id == ProjectSelection.technology_id,
+                    Selection.assembly_id == ProjectSelection.assembly_id,
                 ),
                 isouter=True,
             )
@@ -91,11 +110,14 @@ class SelectionService:
         """Declare the selections of a project.
 
         A project selection is a combination of modification, organism,
-        and technology for which datasets may be added to the project.
-        If it already exists, nothing is done. This does not create
-        a selection (cf. get_or_create_selection), which only exists
-        once there is data. Modifications, organisms, and technologies
-        are created if they do not exist. The project metadata must be valid.
+        technology, and assembly for which datasets may be added to the
+        project. If it already exists, nothing is done. This does not
+        create a selection (cf. get_or_create_selection), which only
+        exists once there is data. Modifications, organisms, and
+        technologies are created if they do not exist. The project
+        metadata must be valid. The assembly must exist for the
+        organism, and have a current annotation for the source of the
+        RNA type: datasets could not be added otherwise.
 
         :param project_id: Project identifier (SMID), the caller is
         responsible to reference a valid project identifier
@@ -103,14 +125,16 @@ class SelectionService:
         :param is_flush_only: If True, flush w/o commit. Default is False.
         This can be useful if adding selections as part of a project,
         before a final commit is called.
+        :raise ProjectSelectionError: If the assembly cannot be used
         """
         try:
             for dto in metadata:
+                assembly_id = self._get_valid_assembly_id(dto)
                 modification_id = self._add_modification_if_none(dto)
                 organism_id = self._add_organism_if_none(dto)
                 technology_id = self._add_technology_if_none(dto)
                 self._add_project_selection_if_none(
-                    project_id, modification_id, organism_id, technology_id
+                    project_id, modification_id, organism_id, technology_id, assembly_id
                 )
             if not is_flush_only:
                 self._session.commit()
@@ -204,9 +228,38 @@ class SelectionService:
             )
             self._delete_selection(selection, cache_only)
 
+    def _get_valid_assembly_id(self, metadata: ProjectMetaDataDto) -> int:
+        organism = metadata.organism
+        try:
+            assembly = self._assembly_service.get_by_name(organism.assembly_name)
+        except NoResultFound:
+            assembly = None
+        if assembly is None or assembly.taxa_id != organism.taxa_id:
+            raise ProjectSelectionError(
+                f"No assembly '{organism.assembly_name}' for taxon "
+                f"'{organism.taxa_id}'."
+            )
+        if organism.assembly_id is not None and organism.assembly_id != assembly.id:
+            raise ProjectSelectionError(
+                f"Assembly ID '{organism.assembly_id}' is not "
+                f"'{organism.assembly_name}' for taxon '{organism.taxa_id}'."
+            )
+        source = RNA_TYPE_TO_ANNOTATION_SOURCE_MAP.get(metadata.rna)
+        has_current = source is not None and (
+            self._session.get(CurrentAnnotation, (assembly.id, source.value))
+            is not None
+        )
+        if not has_current:
+            raise ProjectSelectionError(
+                f"Assembly '{assembly.name}' has no current annotation "
+                f"for RNA type '{metadata.rna}'."
+            )
+        return assembly.id
+
     @staticmethod
     def _get_selection_query(root: type[Selection] | type[ProjectSelection]):
-        # root: any table with modification_id, organism_id, technology_id
+        # root: any table with modification_id, organism_id, technology_id,
+        # and assembly_id
         return (
             select(
                 Modification.id.label("modification_id"),
@@ -224,6 +277,8 @@ class SelectionService:
                 Taxa.name.label("taxa_name"),
                 Taxa.short_name.label("taxa_short_name"),
                 Organism.cto,
+                Assembly.id.label("assembly_id"),
+                Assembly.name.label("assembly_name"),
             )
             .select_from(root)
             .join(Modification, Modification.id == root.modification_id)
@@ -234,6 +289,7 @@ class SelectionService:
             .join(DetectionMethod, DetectionMethod.id == DetectionTechnology.method_id)
             .join(Taxa, Taxa.id == Organism.taxa_id)
             .join(Taxonomy, Taxonomy.id == Taxa.taxonomy_id)
+            .join(Assembly, Assembly.id == root.assembly_id)
         )
 
     def _add_project_selection_if_none(
@@ -242,6 +298,7 @@ class SelectionService:
         modification_id: int,
         organism_id: int,
         technology_id: int,
+        assembly_id: int,
     ) -> None:
         exists = self._session.execute(
             select(ProjectSelection.id).filter_by(
@@ -249,6 +306,7 @@ class SelectionService:
                 modification_id=modification_id,
                 organism_id=organism_id,
                 technology_id=technology_id,
+                assembly_id=assembly_id,
             )
         ).scalar_one_or_none()
         if exists is None:
@@ -258,12 +316,13 @@ class SelectionService:
                     modification_id=modification_id,
                     organism_id=organism_id,
                     technology_id=technology_id,
+                    assembly_id=assembly_id,
                 )
             )
             self._session.flush()
             logger.info(
                 f"Flushed selection for project '{project_id}' (m={modification_id}, "
-                f"o={organism_id}, t={technology_id})."
+                f"o={organism_id}, t={technology_id}, a={assembly_id})."
             )
 
     def _add_modification_if_none(self, metadata: ProjectMetaDataDto) -> int:
@@ -344,4 +403,8 @@ def get_selection_service():
     :returns: Selection service instance
     :rtype: SelectionService
     """
-    return SelectionService(session=get_session(), gene_service=get_gene_service())
+    return SelectionService(
+        session=get_session(),
+        gene_service=get_gene_service(),
+        assembly_service=get_assembly_service(),
+    )

@@ -23,7 +23,6 @@ paths:
         - $ref: "#/components/parameters/uploadQueryParam"
         - $ref: "#/components/parameters/uploadNameQueryParam"
         - $ref: "#/components/parameters/eufQueryParam"
-        - $ref: "#/components/parameters/taxaQueryParam"
       responses:
         "200":
           description: OK
@@ -53,7 +52,6 @@ paths:
         - $ref: "#/components/parameters/uploadQueryParam"
         - $ref: "#/components/parameters/uploadNameQueryParam"
         - $ref: "#/components/parameters/eufQueryParam"
-        - $ref: "#/components/parameters/taxaQueryParam"
       responses:
         "200":
           description: OK
@@ -84,7 +82,6 @@ paths:
         - $ref: "#/components/parameters/uploadQueryParam"
         - $ref: "#/components/parameters/uploadNameQueryParam"
         - $ref: "#/components/parameters/eufQueryParam"
-        - $ref: "#/components/parameters/taxaQueryParam"
       responses:
         "200":
           description: OK
@@ -113,7 +110,12 @@ components:
           type: string
       style: form
       explode: true
-      description: Up to 3 reference dataset identifiers (EUFID)
+      description: >-
+        Up to 3 reference dataset identifiers (EUFID), on the same
+        assembly. Records are compared on that assembly: comparison
+        datasets must be on it, and an uploaded bedRMod file on
+        another assembly of the organism is lifted over to it (its
+        records are labelled `LIFTED`). A BED file is taken to be on it
     comparisonQueryparam:
       in: query
       name: comparison
@@ -165,22 +167,14 @@ components:
         If true, the uploaded file must follow the latest bedRMod
         specifications, else it is treated as a BED6 file (`score`
         and `coverage` default to 1). Only used if `upload` is used
-    taxaQueryParam:
-      in: query
-      name: taxaId
-      required: false
-      schema:
-        type: integer
-      description: >-
-        NCBI taxon used to validate the uploaded file
-        header against the reference assembly. Required if `euf` is
-        true (and thus only relevant if `upload` is used)
   responses:
     ClientResponseException400:
-      description: Invalid request format or validation error
+      description: >-
+        Invalid request format or validation error, or datasets
+        on different assemblies
     ClientResponseException404:
       description: >-
-        Dataset, uploaded file, or taxon not found
+        Dataset or uploaded file not found
     ClientResponseException422:
       description: >-
         Uploaded file validation failed (euf-specs)

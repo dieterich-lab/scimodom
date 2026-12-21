@@ -19,7 +19,7 @@ from scimodom.services.validator import (
     DatasetHeaderError,
     DatasetImportError,
 )
-from scimodom.database.models import Data
+from scimodom.database.models import Assembly, Data
 from scimodom.utils.dtos.bedtools import (
     ComparisonRecord,
     IntersectRecord,
@@ -54,6 +54,10 @@ def mock_services(mocker):
     mocker.patch(
         "scimodom.api.helpers.validation.get_utilities_service",
         return_value=MockUtilitiesService(),
+    )
+    mocker.patch(
+        "scimodom.api.comparison.get_dataset_service",
+        return_value=MockDatasetService(),
     )
     mocker.patch(
         "scimodom.api.comparison.get_data_service", return_value=MockDataService()
@@ -93,7 +97,12 @@ DATA_BY_DATASET_ID = {
     "datasetidAxx": [_get_dummy_data_record("datasetidAxx", i) for i in range(3)],
     "datasetidBxx": [_get_dummy_data_record("datasetidBxx", i) for i in range(2)],
     "datasetidCxx": [_get_dummy_data_record("datasetidCxx", i) for i in range(1)],
+    "datasetidGxx": [_get_dummy_data_record("datasetidGxx", i) for i in range(1)],
 }
+
+GRCH38 = Assembly(id=1, name="GRCh38", taxa_id=9606)
+GRCH37 = Assembly(id=3, name="GRCh37", taxa_id=9606)
+ASSEMBLY_BY_DATASET_ID = {"datasetidGxx": GRCH37}
 
 
 class MockFileService:
@@ -119,7 +128,10 @@ class MockDatasetService:
             DATA_BY_DATASET_ID[dataset_id]
         except KeyError:
             raise NoResultFound
-        return SimpleNamespace(id=dataset_id)
+        assembly = ASSEMBLY_BY_DATASET_ID.get(dataset_id, GRCH38)
+        return SimpleNamespace(
+            id=dataset_id, assembly_id=assembly.id, inst_assembly=assembly
+        )
 
 
 class MockDataService:
@@ -284,8 +296,9 @@ class MockValidatorService:
         self._context: MockContext
 
     def create_read_only_import_context(
-        self, importer: MockEufImporter, taxa_id: int, **kwargs
+        self, importer: MockEufImporter, assembly: Assembly
     ):  # noqa
+        self.assembly = assembly
         self._context = MockContext(is_liftover=self._is_liftover)
         if self._raise_error is not None:
             raise self._raise_error("MESSAGE")
@@ -301,28 +314,21 @@ class MockValidatorService:
 
 
 @pytest.mark.parametrize(
-    "reference,comparison,upload,euf,strand,taxa_id",
+    "reference,comparison,upload,euf,strand",
     [
-        (["datasetidAxx"], ["datasetidBxx"], None, None, True, None),
-        (["datasetidAxx", "datasetidBxx"], ["datasetidCxx"], None, None, True, None),
-        (["datasetidAxx"], ["datasetidBxx", "datasetidCxx"], None, None, False, None),
-        (
-            ["datasetidAxx"],
-            None,
-            MockFileService.VALID_TEMP_FILE_ID,
-            False,
-            False,
-            None,
-        ),
-        (["datasetidBxx"], None, MockFileService.VALID_TEMP_FILE_ID, True, False, 9606),
+        (["datasetidAxx"], ["datasetidBxx"], None, None, True),
+        (["datasetidAxx", "datasetidBxx"], ["datasetidCxx"], None, None, True),
+        (["datasetidAxx"], ["datasetidBxx", "datasetidCxx"], None, None, False),
+        (["datasetidAxx"], None, MockFileService.VALID_TEMP_FILE_ID, False, False),
+        (["datasetidBxx"], None, MockFileService.VALID_TEMP_FILE_ID, True, False),
     ],
 )
 def test_intersect(
-    test_client, mock_services, reference, comparison, upload, euf, strand, taxa_id
+    test_client, mock_services, reference, comparison, upload, euf, strand
 ):
     result = test_client.get(
         get_compare_url_parameters(
-            "intersect", reference, comparison, upload, euf, strand, taxa_id
+            "intersect", reference, comparison, upload, euf, strand
         )
     )
     assert result.status == "200 OK"
@@ -334,28 +340,21 @@ def test_intersect(
 
 
 @pytest.mark.parametrize(
-    "reference,comparison,upload,euf,strand,taxa_id",
+    "reference,comparison,upload,euf,strand",
     [
-        (["datasetidAxx"], ["datasetidBxx"], None, None, True, None),
-        (["datasetidAxx", "datasetidBxx"], ["datasetidCxx"], None, None, True, None),
-        (["datasetidAxx"], ["datasetidBxx", "datasetidCxx"], None, None, False, None),
-        (
-            ["datasetidAxx"],
-            None,
-            MockFileService.VALID_TEMP_FILE_ID,
-            False,
-            False,
-            None,
-        ),
-        (["datasetidBxx"], None, MockFileService.VALID_TEMP_FILE_ID, True, False, 9606),
+        (["datasetidAxx"], ["datasetidBxx"], None, None, True),
+        (["datasetidAxx", "datasetidBxx"], ["datasetidCxx"], None, None, True),
+        (["datasetidAxx"], ["datasetidBxx", "datasetidCxx"], None, None, False),
+        (["datasetidAxx"], None, MockFileService.VALID_TEMP_FILE_ID, False, False),
+        (["datasetidBxx"], None, MockFileService.VALID_TEMP_FILE_ID, True, False),
     ],
 )
 def test_closest(
-    test_client, mock_services, reference, comparison, upload, euf, strand, taxa_id
+    test_client, mock_services, reference, comparison, upload, euf, strand
 ):
     result = test_client.get(
         get_compare_url_parameters(
-            "closest", reference, comparison, upload, euf, strand, taxa_id
+            "closest", reference, comparison, upload, euf, strand
         )
     )
     assert result.status == "200 OK"
@@ -367,28 +366,21 @@ def test_closest(
 
 
 @pytest.mark.parametrize(
-    "reference,comparison,upload,euf,strand,taxa_id",
+    "reference,comparison,upload,euf,strand",
     [
-        (["datasetidAxx"], ["datasetidBxx"], None, None, True, None),
-        (["datasetidAxx", "datasetidBxx"], ["datasetidCxx"], None, None, True, None),
-        (["datasetidAxx"], ["datasetidBxx", "datasetidCxx"], None, None, False, None),
-        (
-            ["datasetidAxx"],
-            None,
-            MockFileService.VALID_TEMP_FILE_ID,
-            False,
-            False,
-            None,
-        ),
-        (["datasetidBxx"], None, MockFileService.VALID_TEMP_FILE_ID, True, False, 9606),
+        (["datasetidAxx"], ["datasetidBxx"], None, None, True),
+        (["datasetidAxx", "datasetidBxx"], ["datasetidCxx"], None, None, True),
+        (["datasetidAxx"], ["datasetidBxx", "datasetidCxx"], None, None, False),
+        (["datasetidAxx"], None, MockFileService.VALID_TEMP_FILE_ID, False, False),
+        (["datasetidBxx"], None, MockFileService.VALID_TEMP_FILE_ID, True, False),
     ],
 )
 def test_subtract(
-    test_client, mock_services, reference, comparison, upload, euf, strand, taxa_id
+    test_client, mock_services, reference, comparison, upload, euf, strand
 ):
     result = test_client.get(
         get_compare_url_parameters(
-            "subtract", reference, comparison, upload, euf, strand, taxa_id
+            "subtract", reference, comparison, upload, euf, strand
         )
     )
     assert result.status == "200 OK"
@@ -413,7 +405,7 @@ def test_subtract(
             DatasetHeaderError,
             422,
             "MESSAGE",
-            "The request form must agree with the file header:\nMESSAGE\nSelect reference dataset for the correct organism.",
+            "The request form must agree with the file header:\nMESSAGE\nSelect reference datasets for the correct organism.",
         ),
         (
             DatasetImportError,
@@ -444,7 +436,6 @@ def test_import_with_context_fail(
             MockFileService.VALID_TEMP_FILE_ID,
             True,
             True,
-            9606,
         )
     )
     assert result.status_code == http_status
@@ -456,9 +447,10 @@ def test_import_with_context_fail(
 
 
 def test_intersect_with_liftover(test_client, mock_services, mocker):
+    validator_service = MockValidatorService(is_liftover=True)
     mocker.patch(
         "scimodom.api.comparison.get_validator_service",
-        return_value=MockValidatorService(is_liftover=True),
+        return_value=validator_service,
     )
     result = test_client.get(
         get_compare_url_parameters(
@@ -468,10 +460,11 @@ def test_intersect_with_liftover(test_client, mock_services, mocker):
             MockFileService.VALID_TEMP_FILE_ID,
             True,
             True,
-            9606,
         )
     )
     assert result.status_code == 200
+    # the upload is imported on the assembly of the reference datasets
+    assert validator_service.assembly is GRCH38
     assert MockBedtoolsService.last_b_dataset_list[0][0].dataset_id == "LIFTED".ljust(
         Identifiers.EUFID.length
     )
@@ -486,22 +479,16 @@ def test_intersect_with_liftover(test_client, mock_services, mocker):
     "url,http_status,message,user_message",
     [
         (
-            "/intersect?reference=datasetidAxx&comparison=datasetidBxx&euf=true&strandAware=true",
+            "/intersect?reference=datasetidAxx&reference=datasetidGxx&comparison=datasetidBxx&strandAware=true",
             400,
-            "Missing required parameter: 'taxaId'",
-            "Request needs a valid 'taxaId' when 'euf=true'",
+            "Reference datasets are on different assemblies: GRCh37, GRCh38",
+            "Select reference datasets on the same assembly.",
         ),
         (
-            "/intersect?reference=datasetidAxx&comparison=datasetidBxx&euf=true&taxaId=XXXX&strandAware=true",
+            "/intersect?reference=datasetidAxx&comparison=datasetidBxx&comparison=datasetidGxx&strandAware=true",
             400,
-            "Parameter 'taxaId' must be a valid _positive_int (got: 'XXXX')",
-            "Request needs a valid 'taxaId' when 'euf=true'",
-        ),
-        (
-            "/intersect?reference=datasetidAxx&comparison=datasetidBxx&euf=true&taxaId=99&strandAware=true",
-            404,
-            "taxaId '99' not found",
-            "Request needs a valid 'taxaId' when 'euf=true'",
+            "Comparison datasets 'datasetidGxx' are not on assembly 'GRCh38'",
+            "Select comparison datasets on GRCh38, the assembly of the reference datasets.",
         ),
         (
             "/intersect?comparison=datasetidBxx&strandAware=true",
@@ -605,7 +592,6 @@ def get_compare_url_parameters(
     upload=None,
     euf=False,
     strand=True,
-    taxa_id=None,
 ):
     parameters = []
     for r in reference:
@@ -621,8 +607,6 @@ def get_compare_url_parameters(
         parameters.append(f"upload={upload}")
     if euf:
         parameters.append("euf=true")
-    if taxa_id:
-        parameters.append(f"taxaId={taxa_id}")
     return f"/{operation}?" + "&".join(parameters)
 
 

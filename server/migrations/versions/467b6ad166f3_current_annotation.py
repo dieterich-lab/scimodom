@@ -18,6 +18,7 @@ setup file annotation_version.csv:
 
     alembic -x annotation_version=cp6qKL4t4Wws downgrade 7c1f2b9ad540
 
+Without annotations (fresh install), no tag is needed.
 The downgrade refuses if the old schema cannot hold the data: an
 annotation that is not current, records on an assembly that is not
 the current one of their taxon, or a release that is not an integer.
@@ -41,14 +42,19 @@ def _listed(rows, fmt) -> str:
     return f"{shown}{more}"
 
 
-def _check_one_version(bind, table: str) -> str:
+def _check_one_version(bind, table: str) -> str | None:
+    # at most one row; none in a database without data (fresh install)
     rows = bind.execute(sa.text(f"SELECT version_num FROM {table}")).fetchall()
-    if len(rows) != 1:
+    if len(rows) > 1:
         raise RuntimeError(
-            f"Expected exactly one row in {table}, found {len(rows)}: "
+            f"Expected at most one row in {table}, found {len(rows)}: "
             f"{[row[0] for row in rows]}."
         )
-    return rows[0][0]
+    return rows[0][0] if rows else None
+
+
+def _count(bind, table: str) -> int:
+    return bind.execute(sa.text(f"SELECT COUNT(*) FROM {table}")).scalar_one()
 
 
 def _check_current_assembly(bind, table: str) -> None:
@@ -115,6 +121,8 @@ def upgrade() -> None:
 
     # checks
     tag = _check_one_version(bind, "annotation_version")
+    if tag is None and _count(bind, "annotation") > 0:
+        raise RuntimeError("Annotations exist, but annotation_version is empty.")
     _check_one_version(bind, "assembly_version")
     for table in ("dataset", "selection"):
         _check_current_assembly(bind, table)
@@ -214,7 +222,9 @@ def downgrade() -> None:
 
     # checks
     tag = context.get_x_argument(as_dictionary=True).get("annotation_version")
-    if tag is None or re.fullmatch(r"[A-Za-z0-9]{12}", tag) is None:
+    if tag is None and _count(bind, "annotation") == 0:
+        pass  # nothing to tag (fresh install): annotation_version stays empty
+    elif tag is None or re.fullmatch(r"[A-Za-z0-9]{12}", tag) is None:
         raise RuntimeError(
             "The annotation version tag is required, e.g. that of the setup "
             "file annotation_version.csv: "
@@ -291,10 +301,11 @@ def downgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("version_num", name=op.f("pk_annotation_version")),
     )
-    bind.execute(
-        sa.text("INSERT INTO annotation_version (version_num) VALUES (:tag)"),
-        {"tag": tag},
-    )
+    if tag is not None:
+        bind.execute(
+            sa.text("INSERT INTO annotation_version (version_num) VALUES (:tag)"),
+            {"tag": tag},
+        )
     op.add_column(
         "annotation", sa.Column("version", sa.String(length=12), nullable=True)
     )

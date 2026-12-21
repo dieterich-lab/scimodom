@@ -2,13 +2,17 @@ import pytest
 from flask import Flask
 from sqlalchemy.exc import NoResultFound
 
+from scimodom.database.models import Assembly
+
 from scimodom.services.user import NoSuchUser
 from scimodom.api.helpers import (
+    get_valid_assembly,
+    get_optional_valid_assembly,
     ClientResponseException,
     ValidCoords,
     get_valid_rna_type,
     parse_valid_rna_type,
-    get_valid_taxa_id,
+    get_optional_valid_taxa_id,
     parse_valid_taxa_id,
     get_optional_valid_biotypes,
     get_optional_valid_features,
@@ -69,12 +73,15 @@ class MockAnnotationService:
         return ["exon", "intron"]
 
 
+GRCH38 = Assembly(id=1, name="GRCh38", taxa_id=9606)
+
+
 class MockAssemblyService:
     VALID_TAXA = [9606]
 
     @staticmethod
-    def get_chroms(taxa_id: int) -> list[dict[str, str | int]]:
-        if taxa_id in MockAssemblyService.VALID_TAXA:
+    def get_chroms(assembly: Assembly) -> list[dict[str, str | int]]:
+        if assembly.taxa_id in MockAssemblyService.VALID_TAXA:
             return [
                 {"chrom": "1", "size": 248956422},
                 {"chrom": "17", "size": 83257441},
@@ -117,6 +124,8 @@ class MockSelectionService:
                 "rna_type": "WTS",
                 "rna_type_name": "whole transcriptome",
                 "selection_id": 3,
+                "assembly_id": 1,
+                "assembly_name": "GRCh38",
                 "taxa_id": 9606,
                 "taxa_name": "Homo sapiens",
                 "taxa_short_name": "H. sapiens",
@@ -135,6 +144,8 @@ class MockSelectionService:
                 "rna_type": "WTS",
                 "rna_type_name": "whole transcriptome",
                 "selection_id": 29,
+                "assembly_id": 1,
+                "assembly_name": "GRCh38",
                 "taxa_id": 9606,
                 "taxa_name": "Homo sapiens",
                 "taxa_short_name": "H. sapiens",
@@ -198,14 +209,14 @@ def test_parse_valid_rna_type(mocker):
     assert parse_valid_rna_type("Type1") == "Type1"
 
 
-def test_get_valid_taxa_id_fail(app, mocker):
+def test_get_optional_valid_taxa_id_fail(app, mocker):
     mocker.patch(
         "scimodom.api.helpers.validation.get_utilities_service",
         return_value=MockUtilitiesService(),
     )
     with app.test_request_context("/?taxaId=10090", method="GET"):
         with pytest.raises(ClientResponseException) as exc:
-            get_valid_taxa_id()
+            get_optional_valid_taxa_id()
     returned_message, returned_status = exc.value.response_tuple
     assert returned_status == 404
     assert returned_message["message"] == "taxaId '10090' not found"
@@ -277,10 +288,12 @@ def test_get_optional_valid_features_fail(
         (
             "&technology=1&technology=2",
             404,
-            ("(modification, organism, technology) '(2, 3, 1)' not found."),
+            (
+                "(modification, organism, technology, assembly) '(2, 3, 1, 1)' not found."
+            ),
             (
                 "Use GET /catalogs/selections for valid combinations of "
-                "modification, organism, and technology identifiers"
+                "modification, organism, technology, and assembly identifiers"
             ),
         ),
     ],
@@ -294,7 +307,7 @@ def test_get_valid_selections_fail(
     )
     with app.test_request_context(f"/?modification=2&organism=3{part}", method="GET"):
         with pytest.raises(ClientResponseException) as exc:
-            get_valid_selections()
+            get_valid_selections(GRCH38)
     returned_message, returned_status = exc.value.response_tuple
     assert returned_status == http_status
     assert returned_message["message"] == message
@@ -308,7 +321,7 @@ def test_get_valid_coords(app, mocker):
         return_value=MockAssemblyService(),
     )
     with app.test_request_context("/?chrom=1&chromStart=10&chromEnd=20"):
-        assert get_valid_coords(9606) == ValidCoords(
+        assert get_valid_coords(GRCH38) == ValidCoords(
             chrom="1",
             start=10,
             end=20,
@@ -322,7 +335,7 @@ def test_get_valid_coords(app, mocker):
         (
             "/?chrom=2&chromStart=1&chromEnd=2",
             404,
-            "chrom '2' for taxaId '9606' not found",
+            "chrom '2' for assembly 'GRCh38' not found",
         ),
         (
             "/?chrom=1&chromStart=248956422&chromEnd=248956422",
@@ -345,7 +358,7 @@ def test_get_valid_coords_validation_fail(app, mocker, url, http_status, message
     )
     with pytest.raises(ClientResponseException) as exc:
         with app.test_request_context(url):
-            get_valid_coords(9606)
+            get_valid_coords(GRCH38)
     returned_message, returned_status = exc.value.response_tuple
     assert returned_status == http_status
     assert returned_message["message"] == message
@@ -357,7 +370,7 @@ def test_get_optional_valid_coords_empty(app, mocker):
         return_value=MockAssemblyService(),
     )
     with app.test_request_context("/"):
-        coords = get_optional_valid_coords(9606, None)
+        coords = get_optional_valid_coords(GRCH38, None)
     assert (coords.chrom, coords.start, coords.end, coords.chrom_size) == (
         None,
         None,
@@ -373,7 +386,7 @@ def test_get_optional_valid_coords(app, mocker):
         return_value=MockAssemblyService(),
     )
     with app.test_request_context("/?chromStart=10"):
-        coords = get_optional_valid_coords(9606, "1")
+        coords = get_optional_valid_coords(GRCH38, "1")
     assert (coords.chrom, coords.start, coords.end, coords.chrom_size) == (
         "1",
         10,
@@ -410,7 +423,7 @@ def test_get_optional_valid_coords_fail(
     )
     with pytest.raises(ClientResponseException) as exc:
         with app.test_request_context(url):
-            get_optional_valid_coords(9606, chrom, is_bounded=bounded)
+            get_optional_valid_coords(GRCH38, chrom, is_bounded=bounded)
     returned_message, returned_status = exc.value.response_tuple
     assert returned_message["message"] == expected_message
     assert returned_status == 400
@@ -562,3 +575,56 @@ def test_validate_dataset_write_permission_forbidden(mock_user_services, dataset
     returned_message, returned_status = exc.value.response_tuple
     assert returned_status == 403
     assert returned_message["message"] == "Forbidden to access dataset 'dataset00001'"
+
+
+class MockAssemblyServiceByName:
+    ASSEMBLIES = [Assembly(id=3, name="GRCh37", taxa_id=9606), GRCH38]
+
+    @classmethod
+    def get_by_name(cls, assembly_name: str) -> Assembly:
+        # exact match, cf. AssemblyService.get_by_name
+        try:
+            return next(a for a in cls.ASSEMBLIES if a.name == assembly_name)
+        except StopIteration:
+            raise NoResultFound()
+
+
+@pytest.mark.parametrize(
+    "query,status,message",
+    [
+        # missing: bad request; unknown: not found
+        ("", 400, "Missing required parameter: 'assembly'"),
+        ("?assembly=grch38", 404, "assembly 'grch38' not found"),
+        ("?assembly=hg38", 404, "assembly 'hg38' not found"),
+    ],
+)
+def test_get_valid_assembly_fail(app, mocker, query, status, message):
+    mocker.patch(
+        "scimodom.api.helpers.validation.get_assembly_service",
+        return_value=MockAssemblyServiceByName(),
+    )
+    with app.test_request_context(f"/{query}"):
+        with pytest.raises(ClientResponseException) as exc:
+            get_valid_assembly()
+    returned_message, returned_status = exc.value.response_tuple
+    assert returned_status == status
+    assert returned_message["message"] == message
+
+
+def test_get_valid_assembly(app, mocker):
+    mocker.patch(
+        "scimodom.api.helpers.validation.get_assembly_service",
+        return_value=MockAssemblyServiceByName(),
+    )
+    with app.test_request_context("/?assembly=GRCh38"):
+        assert get_valid_assembly() is GRCH38
+
+
+@pytest.mark.parametrize("query,expected", [("", None), ("?assembly=GRCh38", GRCH38)])
+def test_get_optional_valid_assembly(app, mocker, query, expected):
+    mocker.patch(
+        "scimodom.api.helpers.validation.get_assembly_service",
+        return_value=MockAssemblyServiceByName(),
+    )
+    with app.test_request_context(f"/{query}"):
+        assert get_optional_valid_assembly() is expected

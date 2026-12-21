@@ -31,9 +31,9 @@ const selectionIds = computed(() => {
   }
 })
 
-const taxaId = computed(() => {
+const assemblyName = computed(() => {
   if (model.value && isSearchParameter(model.value) && model.value.taxa) {
-    return model.value.taxa.taxa_id
+    return model.value.taxa.assembly.name
   }
   return undefined
 })
@@ -118,7 +118,7 @@ function submit() {
               : '2. Select chromosome'
           "
           v-model="model.chrom"
-          :taxa-id="taxaId"
+          :assembly-name="assemblyName"
           :disabled="chromDisabled"
           @change="clearCoords()"
         />

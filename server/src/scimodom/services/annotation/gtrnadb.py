@@ -43,42 +43,20 @@ class GtRNAdbAnnotationService(GenericAnnotationService):
         "AnnotationPath", [("annotation_file", Path), ("url", str)]
     )
 
-    def get_current(self, taxa_id: int) -> Annotation:
-        """Retrieve the current annotation of an organism.
-
-        :param taxa_id: Taxonomy ID
-        :type taxa_id: int
-        :returns: Annotation instance
-        :rtype: Annotation
-
-        :raises: AnnotationNotFoundError
-        """
-        return self.get_current_by_taxa_and_source(
-            taxa_id,
-            self.ANNOTATION_SOURCE,
-        )
-
-    def create_current_annotation(self, taxa_id: int, **kwargs) -> None:
+    def _create_records(self, annotation: Annotation, **kwargs) -> None:
         """This method automates the creation of GtRNAdb
-        annotations for a given organism. The annotation
-        must exists in the database.
+        annotations for a given assembly.
 
         NOTE: Prior to calling this method, lookup the remote
         detination to find the correct domain and name, e.g.
-        GTRNADB_URL/domain/name/assembly-tRNAs.fa. Choose the
-        assembly that matches the current database assembly.
+        GTRNADB_URL/domain/name/assembly-tRNAs.fa.
 
-        :param taxa_id: Taxonomy ID
-        :type taxa_id: int
+        :param annotation: Annotation instance
         :param domain: Taxonomic domain e.g. eukaryota
         :type domain: str
         :param name: GtRNAdb species name (abbreviated) e.g. Mmusc39
         :type name: str
         """
-        annotation = self.get_current(taxa_id)
-        if self._has_records(annotation):
-            return
-
         domain = kwargs["domain"]
         name = kwargs["name"]
         release_path = self.get_release_path(annotation)
@@ -113,10 +91,8 @@ class GtRNAdbAnnotationService(GenericAnnotationService):
             self._update_database(
                 annotation_file, annotation.id, release_path.parent.parent.name
             )
-            self._session.commit()
         except Exception:
-            self._session.rollback()
-            shutil.rmtree(release_path)
+            shutil.rmtree(release_path, ignore_errors=True)
             raise
 
     def _get_annotation_paths(
@@ -186,5 +162,5 @@ class GtRNAdbAnnotationService(GenericAnnotationService):
             for record in records:
                 buffer.queue(GenomicAnnotation(**record.model_dump()))
 
-    def _annotate_data_in_database(self, taxa_id: int, dataset_id: str):
+    def _annotate_data_in_database(self, assembly_id: int, dataset_id: str):
         pass

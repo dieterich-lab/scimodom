@@ -11,7 +11,7 @@ from flask import request
 from flask_jwt_extended import get_jwt_identity
 from sqlalchemy.exc import NoResultFound
 
-from scimodom.database.models import BamFile, Dataset, Project, User
+from scimodom.database.models import Assembly, BamFile, Dataset, Project, User
 from scimodom.services.annotation import get_annotation_service
 from scimodom.services.assembly import get_assembly_service
 from scimodom.services.dataset import DatasetService, get_dataset_service
@@ -22,6 +22,7 @@ from scimodom.services.user import NoSuchUser, get_user_service
 from scimodom.services.selection import get_selection_service
 from scimodom.services.utilities import get_utilities_service
 from scimodom.utils.specs.enums import (
+    AnnotationState,
     Identifiers,
     Strand,
 )
@@ -78,6 +79,33 @@ def get_valid_rna_type() -> str:
     return rna_type
 
 
+def get_optional_valid_rna_type() -> str | None:
+    """Parse query for an optional RNA type and validate.
+
+    :raises ClientResponseException: 400, 404
+    :return: The validated RNA type, or None
+    """
+    rna_type: str | None = _get_optional_query_param("rnaType")
+    if rna_type is not None:
+        _validate_rna_type(rna_type)
+    return rna_type
+
+
+def get_optional_valid_annotation_state() -> AnnotationState | None:
+    """Parse query for an optional annotation state.
+
+    :raises ClientResponseException: 400
+    :return: The annotation state, or None
+    """
+    state: str | None = _get_optional_query_param("state")
+    if state is None:
+        return None
+    try:
+        return AnnotationState(state)
+    except ValueError:
+        _invalid_choice("state", state, ", ".join(s.value for s in AnnotationState))
+
+
 def parse_valid_rna_type(raw: str) -> str:
     """Parse raw RNA type and validate.
 
@@ -88,17 +116,6 @@ def parse_valid_rna_type(raw: str) -> str:
     rna_type: str = _parse_param("rnaType", raw)
     _validate_rna_type(rna_type)
     return rna_type
-
-
-def get_valid_taxa_id() -> int:
-    """Parse query for taxon identifier and validate.
-
-    :raises ClientResponseException: 400, 404
-    :return: The validated taxon identifier
-    """
-    taxa_id = get_positive_int("taxaId")
-    _validate_taxa_id(taxa_id)
-    return taxa_id
 
 
 def get_optional_valid_taxa_id() -> int | None:
@@ -123,6 +140,31 @@ def parse_valid_taxa_id(raw: str) -> int:
     taxa_id: int = _parse_param("taxa_id", raw, _positive_int)
     _validate_taxa_id(taxa_id)
     return taxa_id
+
+
+def get_valid_assembly() -> Assembly:
+    """Parse query for an assembly and validate.
+
+    The assembly is given by name (exact match, case-sensitive).
+    Assembly names are unique: the taxon follows from the assembly.
+
+    :raises ClientResponseException: 400 if missing, 404 if unknown
+    :return: Assembly
+    """
+    name: str = _get_required_query_param("assembly")
+    return _get_valid_assembly(name)
+
+
+def get_optional_valid_assembly() -> Assembly | None:
+    """Parse query for an optional assembly and validate.
+
+    :raises ClientResponseException: 404 if unknown
+    :return: Assembly or None
+    """
+    name: str | None = _get_optional_query_param("assembly")
+    if name is None:
+        return None
+    return _get_valid_assembly(name)
 
 
 def get_optional_valid_biotypes() -> list[str]:
@@ -153,9 +195,10 @@ def get_optional_valid_features() -> list[str]:
     return features
 
 
-def get_valid_selections() -> tuple[int, int, list[int]]:
+def get_valid_selections(assembly: Assembly) -> tuple[int, int, list[int]]:
     """Parse query for selections and validate.
 
+    :param assembly: Validated assembly the records are on
     :raises ClientResponseException: 400, 404
     :return: The validated modification, organism, and
     technology identifiers
@@ -163,31 +206,33 @@ def get_valid_selections() -> tuple[int, int, list[int]]:
     modification_id = get_non_negative_int("modification")
     organism_id = get_non_negative_int("organism")
     technology_ids = get_required_list("technology", int)
-    selections = [(modification_id, organism_id, tid) for tid in technology_ids]
+    selections = [
+        (modification_id, organism_id, tid, assembly.id) for tid in technology_ids
+    ]
     _validate_selections(selections)
     return modification_id, organism_id, technology_ids
 
 
-def get_valid_coords(taxa_id: int) -> ValidCoords:
+def get_valid_coords(assembly: Assembly) -> ValidCoords:
     """Parse query for required coordinates and validate.
 
-    :param taxa_id: Validated taxon identifier
+    :param assembly: Validated assembly
     :raises ClientResponseException: 400, 404
     :return: Coordinates as ValidCoords
     """
     chrom: str = _get_required_query_param("chrom")
     start = get_non_negative_int("chromStart")
     end = get_positive_int("chromEnd")
-    chrom_size = _get_valid_chrom_size(taxa_id, chrom, start, end)
+    chrom_size = _get_valid_chrom_size(assembly, chrom, start, end)
     return ValidCoords(chrom, start, end, chrom_size)
 
 
 def get_optional_valid_coords(
-    taxa_id: int, chrom: str | None, *, is_bounded: bool = False
+    assembly: Assembly, chrom: str | None, *, is_bounded: bool = False
 ) -> OptionalValidCoords:
     """Parse query for optional coordinates and validate.
 
-    :param taxa_id: Validated taxon identifier
+    :param assembly: Validated assembly
     :param chrom: Chromosome
     :param is_bounded: chromStart/chromEnd are required
     if True
@@ -223,7 +268,7 @@ def get_optional_valid_coords(
                 "Missing required parameter: 'chromEnd'",
             )
 
-    chrom_size = _get_valid_chrom_size(taxa_id, chrom, start, end)
+    chrom_size = _get_valid_chrom_size(assembly, chrom, start, end)
     return OptionalValidCoords(chrom, start, end, chrom_size)
 
 
@@ -384,16 +429,28 @@ def validate_dataset_write_permission(dataset: Dataset) -> None:
 # Private
 
 
-def _get_chroms(taxa_id: int) -> dict[str, int]:
+def _get_valid_assembly(name: str) -> Assembly:
+    # missing: 400 (cf. callers); unknown: 404, as other unknown values
+    try:
+        return get_assembly_service().get_by_name(name)
+    except NoResultFound:
+        raise ClientResponseException(
+            404,
+            f"assembly '{name}' not found",
+            "Use GET /catalogs/annotations for the available assemblies",
+        )
+
+
+def _get_chroms(assembly: Assembly) -> dict[str, int]:
     assembly_service = get_assembly_service()
     chrom_sizes: dict[str, int] = {
-        d["chrom"]: d["size"] for d in assembly_service.get_chroms(taxa_id)
+        d["chrom"]: d["size"] for d in assembly_service.get_chroms(assembly)
     }
     return chrom_sizes
 
 
 def _validate_chrom(
-    taxa_id: int,
+    assembly: Assembly,
     chrom: str,
     start: int | None,
     end: int | None,
@@ -401,7 +458,7 @@ def _validate_chrom(
 ) -> None:
     if chrom not in chrom_sizes:
         raise ClientResponseException(
-            404, f"chrom '{chrom}' for taxaId '{taxa_id}' not found"
+            404, f"chrom '{chrom}' for assembly '{assembly.name}' not found"
         )
 
     this_chrom_size = chrom_sizes[chrom]
@@ -422,13 +479,13 @@ def _validate_chrom(
 
 
 def _get_valid_chrom_size(
-    taxa_id: int,
+    assembly: Assembly,
     chrom: str,
     start: int | None,
     end: int | None,
 ) -> int:
-    chrom_sizes = _get_chroms(taxa_id)
-    _validate_chrom(taxa_id, chrom, start, end, chrom_sizes)
+    chrom_sizes = _get_chroms(assembly)
+    _validate_chrom(assembly, chrom, start, end, chrom_sizes)
     return chrom_sizes[chrom]
 
 
@@ -490,9 +547,14 @@ def _validate_features(features: list[str], rna_type: str) -> None:
         )
 
 
-def _validate_selections(selections: list[tuple[int, int, int]]) -> None:
+def _validate_selections(selections: list[tuple[int, int, int, int]]) -> None:
     valid_selections = [
-        (obj["modification_id"], obj["organism_id"], obj["technology_id"])
+        (
+            obj["modification_id"],
+            obj["organism_id"],
+            obj["technology_id"],
+            obj["assembly_id"],
+        )
         for obj in get_selection_service().get_selections()
     ]
     unknown_selections = [s for s in selections if s not in valid_selections]
@@ -500,12 +562,12 @@ def _validate_selections(selections: list[tuple[int, int, int]]) -> None:
         raise ClientResponseException(
             404,
             (
-                "(modification, organism, technology) "
+                "(modification, organism, technology, assembly) "
                 f"'{', '.join(map(str, unknown_selections))}' not found."
             ),
             (
                 "Use GET /catalogs/selections for valid combinations of "
-                "modification, organism, and technology identifiers"
+                "modification, organism, technology, and assembly identifiers"
             ),
         )
 

@@ -23,8 +23,10 @@ pytestmark = pytest.mark.mariadb
 
 SERVER_DIR = Path(__file__).parents[3]
 BASE = "7c1f2b9ad540"  # master, before #157
-HEAD = "d16c5eac3093"
+HEAD = "c93dc0cd7eee"
+GENE_KEY = "d16c5eac3093"
 TAG = "EyRBnPeVwbzW"
+ASSEMBLY_TAG = "GcatSmFcytpU"
 
 FIXTURE = [
     "INSERT INTO rna_type (id, name) VALUES ('WTS', 'whole transcriptome')",
@@ -74,6 +76,8 @@ FIXTURE = [
     "(3, 2, 'ENSIntergenic', 'Intergenic'), (4, 3, 'ENSMUSG01', 'Exonic')",
     "INSERT INTO selection (id, modification_id, organism_id, technology_id) "
     "VALUES (1, 1, 1, 1), (2, 1, 2, 1)",
+    "INSERT INTO project_selection (id, project_id, modification_id, organism_id, "
+    "technology_id) VALUES (1, 'ABCDEFGH', 1, 1, 1), (2, 'ABCDEFGH', 1, 2, 1)",
 ]
 
 ROWS = {
@@ -84,6 +88,8 @@ ROWS = {
     "dataset": "SELECT id, organism_id FROM dataset ORDER BY id",
     "selection": "SELECT id, modification_id, organism_id, technology_id "
     "FROM selection ORDER BY id",
+    "project_selection": "SELECT id, project_id, modification_id, organism_id, "
+    "technology_id FROM project_selection ORDER BY id",
 }
 
 EXTRA = {
@@ -95,7 +101,9 @@ EXTRA = {
         "current_annotation": "SELECT assembly_id, source, annotation_id "
         "FROM current_annotation ORDER BY assembly_id, source",
         "assembly": "SELECT 'dataset', id, assembly_id FROM dataset UNION ALL "
-        "SELECT 'selection', id, assembly_id FROM selection ORDER BY 1, 2",
+        "SELECT 'selection', id, assembly_id FROM selection UNION ALL "
+        "SELECT 'project_selection', id, assembly_id FROM project_selection "
+        "ORDER BY 1, 2",
     },
 }
 
@@ -208,10 +216,17 @@ def _state(engine, genes):
     }
 
 
-def _downgrade(config, tag=TAG):
-    config.cmd_opts = Namespace(x=[f"annotation_version={tag}"] if tag else [])
-    command.downgrade(config, BASE)
-    config.cmd_opts = None
+def _downgrade(config, revision=BASE, tag=TAG, assembly_tag=ASSEMBLY_TAG):
+    x = []
+    if tag:
+        x.append(f"annotation_version={tag}")
+    if assembly_tag:
+        x.append(f"assembly_version={assembly_tag}")
+    config.cmd_opts = Namespace(x=x)
+    try:
+        command.downgrade(config, revision)
+    finally:
+        config.cmd_opts = None
 
 
 @pytest.fixture
@@ -220,6 +235,17 @@ def base(database):
     command.upgrade(config, BASE)
     _execute(engine, FIXTURE)
     return config, engine
+
+
+def test_up_down_up_empty(database):
+    # fresh install: no data, no version tag needed
+    config, engine = database
+    command.upgrade(config, HEAD)
+    after = _schema(engine)
+    _downgrade(config, tag=None, assembly_tag=None)
+    assert _revision(engine) == BASE
+    command.upgrade(config, HEAD)
+    assert _schema(engine) == after
 
 
 def test_up_down_up(base):
@@ -240,12 +266,18 @@ def test_up_down_up(base):
         (1, 1),
         (2, 2),
     ]
+    # the current assembly of their taxon
+    assert _rows(
+        engine, "SELECT id, assembly_id FROM project_selection ORDER BY id"
+    ) == [(1, 1), (2, 2)]
     assert _rows(engine, "SELECT DISTINCT `release` FROM annotation") == [("110",)]
     # each record keeps its genes
     assert [row[1:] for row in after["genes"]] == [row[1:] for row in before["genes"]]
 
     _downgrade(config)
     assert _revision(engine) == BASE
+    # except the tag of an assembly not in use (placeholder)
+    _execute(engine, ["UPDATE assembly SET version = 'J9dit7Tfc6Sb' WHERE id = 3"])
     assert _state(engine, "base") == before
 
     command.upgrade(config, HEAD)
@@ -255,7 +287,7 @@ def test_up_down_up(base):
 def test_downgrade_requires_tag(base):
     config, engine = base
     command.upgrade(config, HEAD)
-    command.downgrade(config, "467b6ad166f3")
+    _downgrade(config, "467b6ad166f3", tag=None)
     with pytest.raises(RuntimeError, match="annotation version tag is required"):
         _downgrade(config, tag=None)
     assert _revision(engine) == "467b6ad166f3"
@@ -272,7 +304,7 @@ def test_downgrade_refuses_annotation_not_current(base):
             "VALUES (3, '109', 1, 'ensembl')"
         ],
     )
-    command.downgrade(config, "467b6ad166f3")
+    _downgrade(config, "467b6ad166f3", tag=None)
     with pytest.raises(RuntimeError, match=r"must be current.*3 \(assembly 1"):
         _downgrade(config)
     assert _revision(engine) == "467b6ad166f3"
@@ -280,7 +312,7 @@ def test_downgrade_refuses_annotation_not_current(base):
 
 def test_downgrade_refuses_records_on_other_assembly(base):
     config, engine = base
-    command.upgrade(config, HEAD)
+    command.upgrade(config, GENE_KEY)
     _execute(engine, ["UPDATE dataset SET assembly_id = 3 WHERE id = 'dataset00001'"])
     command.downgrade(config, "467b6ad166f3")
     with pytest.raises(RuntimeError, match=r"dataset00001 \(GRCh37\)"):
@@ -289,7 +321,7 @@ def test_downgrade_refuses_records_on_other_assembly(base):
 
 def test_downgrade_refuses_shared_gene_id(base):
     config, engine = base
-    command.upgrade(config, HEAD)
+    command.upgrade(config, GENE_KEY)
     _execute(
         engine,
         [
@@ -302,6 +334,38 @@ def test_downgrade_refuses_shared_gene_id(base):
     )
     with pytest.raises(RuntimeError, match=r"ENSG01 \(2\)"):
         command.downgrade(config, "467b6ad166f3")
+    assert _revision(engine) == GENE_KEY
+
+
+def test_downgrade_tags_assemblies(base):
+    # in use: the tag; the others: a placeholder (former tags not kept)
+    config, engine = base
+    command.upgrade(config, HEAD)
+    _downgrade(config, GENE_KEY, tag=None)
+    assert _rows(engine, "SELECT id, version FROM assembly ORDER BY id") == [
+        (1, ASSEMBLY_TAG),
+        (2, ASSEMBLY_TAG),
+        (3, "NOTCURRENT00"),
+    ]
+    assert _rows(engine, "SELECT version_num FROM assembly_version") == [
+        (ASSEMBLY_TAG,)
+    ]
+
+
+def test_downgrade_requires_assembly_tag(base):
+    config, engine = base
+    command.upgrade(config, HEAD)
+    with pytest.raises(RuntimeError, match="assembly version tag is required"):
+        _downgrade(config, GENE_KEY, tag=None, assembly_tag=None)
+    assert _revision(engine) == HEAD
+
+
+def test_downgrade_refuses_two_assemblies_in_use(base):
+    config, engine = base
+    command.upgrade(config, HEAD)
+    _execute(engine, ["UPDATE dataset SET assembly_id = 3 WHERE id = 'dataset00001'"])
+    with pytest.raises(RuntimeError, match=r"9606 \(GRCh37,GRCh38\)"):
+        _downgrade(config, GENE_KEY, tag=None)
     assert _revision(engine) == HEAD
 
 
@@ -309,7 +373,47 @@ def test_upgrade_refuses_two_annotation_versions(base):
     config, engine = base
     _execute(engine, ["INSERT INTO annotation_version VALUES ('khWrpBOvKr7S')"])
     before = _schema(engine)
-    with pytest.raises(RuntimeError, match="exactly one row in annotation_version"):
+    with pytest.raises(RuntimeError, match="at most one row in annotation_version"):
         command.upgrade(config, HEAD)
     assert _revision(engine) == BASE
+    assert _schema(engine) == before
+
+
+def test_upgrade_refuses_project_selection_without_current_assembly(base):
+    # no assembly of taxon 7227, project selections cannot get one
+    config, engine = base
+    command.upgrade(config, GENE_KEY)
+    _execute(
+        engine,
+        [
+            "INSERT INTO ncbi_taxa (id, name, short_name, taxonomy_id) VALUES "
+            "(7227, 'Drosophila melanogaster', 'D. melanogaster', 'a1b2c3d4')",
+            "INSERT INTO organism (id, taxa_id, cto) VALUES (3, 7227, 'S2')",
+            "INSERT INTO project_selection (project_id, modification_id, "
+            "organism_id, technology_id) VALUES ('ABCDEFGH', 1, 3, 1)",
+        ],
+    )
+    before = _schema(engine)
+    with pytest.raises(RuntimeError, match=r"current assemblies\)\): 7227 \(0\)"):
+        command.upgrade(config, HEAD)
+    assert _revision(engine) == GENE_KEY
+    assert _schema(engine) == before
+
+
+def test_downgrade_refuses_project_selection_on_two_assemblies(base):
+    # the old schema has one project selection per combination
+    config, engine = base
+    command.upgrade(config, HEAD)
+    _execute(
+        engine,
+        [
+            "INSERT INTO project_selection (project_id, modification_id, "
+            "organism_id, technology_id, assembly_id) "
+            "VALUES ('ABCDEFGH', 1, 1, 1, 2)"
+        ],
+    )
+    before = _schema(engine)
+    with pytest.raises(RuntimeError, match=r"more than one assembly.*ABCDEFGH \(2\)"):
+        _downgrade(config, GENE_KEY, tag=None)
+    assert _revision(engine) == HEAD
     assert _schema(engine) == before

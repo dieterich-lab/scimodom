@@ -14,6 +14,7 @@ from scimodom.utils.dtos.project import (
     ProjectOrganismDto,
 )
 from tests.api.schematise import validate, client_fixture
+from tests.mocks.assembly import get_db_assembly_service
 
 # Swagger docs/OpenAPI definitions for project API
 # are split into project (request) and browse
@@ -50,7 +51,11 @@ def services(Session, project, mocker):
     mock_file_service.create_project_request_file.return_value.__enter__.return_value = (
         mocker.MagicMock()
     )
-    selection_service = SelectionService(Session(), gene_service=mocker.Mock())
+    selection_service = SelectionService(
+        Session(),
+        gene_service=mocker.Mock(),
+        assembly_service=get_db_assembly_service(Session()),
+    )
     project_service = ProjectService(
         session=Session(),
         file_service=mock_file_service,

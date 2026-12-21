@@ -23,6 +23,8 @@ interface Modification {
   reference_id: number
   tech: string
   taxa_id: number
+  // the assembly the record is on
+  assembly_name: string
   cto: string
 }
 
@@ -31,7 +33,7 @@ interface ModificationRequest {
   organism?: number
   technology?: number[]
   rnaType?: string
-  taxaId: number
+  assembly: string
   geneName?: string
   biotypes?: string[]
   features?: string[]
@@ -53,7 +55,7 @@ interface SiteCountResponse {
 }
 
 interface SiteParams {
-  taxaId: number
+  assembly: string
   chrom: string
   chromStart: number
   chromEnd: number
@@ -118,7 +120,7 @@ function getQueryParametersFromSearchParameters(
     organism: p.cto?.organism_id,
     technology: p.technologies?.map((x) => x.technology_id),
     rnaType: p.rna_type,
-    taxaId: p.taxa.taxa_id,
+    assembly: p.taxa.assembly.name,
     geneName: p.gene,
     biotypes: p.biotypes,
     features: p.features,
@@ -154,7 +156,7 @@ function getModificationExportLink(
 
 function getSiteParams(modification: Modification): SiteParams {
   return {
-    taxaId: modification.taxa_id,
+    assembly: modification.assembly_name,
     chrom: modification.chrom,
     chromStart: modification.start,
     chromEnd: modification.end,

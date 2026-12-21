@@ -5,6 +5,7 @@ from typing import Any, ClassVar
 from csv import DictReader
 
 import pytest
+from sqlalchemy.exc import NoResultFound
 from flask import Flask
 
 from scimodom.api.modification import (
@@ -13,6 +14,7 @@ from scimodom.api.modification import (
     modification_api,
     IntersectResponse,
 )
+from scimodom.database.models import Assembly
 from scimodom.services.file import CacheNotAvailableException
 from scimodom.services.modification import MultiSortError
 from scimodom.utils.specs.enums import IndexCacheType
@@ -75,17 +77,27 @@ class MockAnnotationService:
 
 
 class MockAssemblyService:
-    VALID_TAXA: ClassVar = [9606, 10090, 7227]
+    ASSEMBLIES: ClassVar = [
+        Assembly(id=1, name="GRCh38", taxa_id=9606),
+        Assembly(id=2, name="GRCm39", taxa_id=10090),
+        Assembly(id=4, name="BDGP6.46", taxa_id=7227),
+    ]
 
     @staticmethod
-    def get_chroms(taxa_id: int) -> list[dict[str, str | int]]:
-        if taxa_id in MockAssemblyService.VALID_TAXA:
-            return [
-                {"chrom": "1", "size": 248956422},
-                {"chrom": "17", "size": 83257441},
-            ]
-        else:
-            raise FileNotFoundError
+    def get_by_name(assembly_name: str) -> Assembly:
+        try:
+            return next(
+                a for a in MockAssemblyService.ASSEMBLIES if a.name == assembly_name
+            )
+        except StopIteration:
+            raise NoResultFound()
+
+    @staticmethod
+    def get_chroms(assembly: Assembly) -> list[dict[str, str | int]]:
+        return [
+            {"chrom": "1", "size": 248956422},
+            {"chrom": "17", "size": 83257441},
+        ]
 
 
 class MockSelectionService:
@@ -104,6 +116,8 @@ class MockSelectionService:
                 "rna_type": "WTS",
                 "rna_type_name": "whole transcriptome",
                 "selection_id": 3,
+                "assembly_id": 1,
+                "assembly_name": "GRCh38",
                 "taxa_id": 9606,
                 "taxa_name": "Homo sapiens",
                 "taxa_short_name": "H. sapiens",
@@ -122,6 +136,8 @@ class MockSelectionService:
                 "rna_type": "WTS",
                 "rna_type_name": "whole transcriptome",
                 "selection_id": 29,
+                "assembly_id": 1,
+                "assembly_name": "GRCh38",
                 "taxa_id": 9606,
                 "taxa_name": "Homo sapiens",
                 "taxa_short_name": "H. sapiens",
@@ -186,7 +202,7 @@ class MockFileService:
 
     @staticmethod
     def open_annotation_targets_file(
-        taxa_id: int, target_type: TargetsFileType, chrom: str
+        taxa_id: int, assembly_name: str, target_type: TargetsFileType, chrom: str
     ):
         if taxa_id in MockFileService.VALID_TAXA and isinstance(
             target_type, TargetsFileType
@@ -199,7 +215,8 @@ class MockFileService:
     def get_assembly_file_path(
         taxa_id: int,
         file_type: AssemblyFileType,
-        assembly_name: str | None = None,
+        assembly_name: str,
+        *,
         chrom: str | None = None,
     ) -> Path:
         return Path("path")
@@ -281,6 +298,7 @@ class MockModificationService:
             "gene_biotype": None,
             "tech": "Technology 1",
             "taxa_id": 9606,
+            "assembly_name": "GRCh38",
             "cto": "Cell type 1",
             "reference_id": 96,
         },
@@ -301,6 +319,7 @@ class MockModificationService:
             "gene_biotype": "protein_coding",
             "tech": "Technology 2",
             "taxa_id": 9606,
+            "assembly_name": "GRCh38",
             "cto": "Cell type 1",
             "reference_id": 96,
         },
@@ -353,7 +372,7 @@ class MockModificationService:
     @staticmethod
     def get_modification_records_by_selection(
         annotation_source: AnnotationSource,
-        taxa_id: int,
+        assembly_id: int,
         modification_id: int,
         organism_id: int,
         technology_ids: list[int],
@@ -368,7 +387,7 @@ class MockModificationService:
     @staticmethod
     def get_modification_records_by_gene(
         annotation_source: AnnotationSource,
-        taxa_id: int,
+        assembly_id: int,
         search_params: SearchParams,
         page_params: PageParams,
     ) -> dict[str, Any]:
@@ -379,7 +398,7 @@ class MockModificationService:
 
     @staticmethod
     def get_modification_site(
-        taxa_id: int,
+        assembly_id: int,
         chrom: str,
         start: int,
         end: int,
@@ -468,47 +487,47 @@ def test_get_modification_count_not_available_trigger_fails(
     "url,http_status,message",
     [
         (
-            "/records?modification=2&organism=3&technology=2&rnaType=WTS&taxaId=9606",
+            "/records?modification=2&organism=3&technology=2&rnaType=WTS&assembly=GRCh38",
             200,
             None,
         ),
         (
-            "records?modification=2&organism=3&technology=2&rnaType=WTS&taxaId=9606&chrom=1&chromStart=2",
+            "records?modification=2&organism=3&technology=2&rnaType=WTS&assembly=GRCh38&chrom=1&chromStart=2",
             200,
             None,
         ),
         (
-            "/records?modification=2&organism=3&technology=2&rnaType=WTS&taxaId=9606&geneName=GENE&chrom=ANY",
+            "/records?modification=2&organism=3&technology=2&rnaType=WTS&assembly=GRCh38&geneName=GENE&chrom=ANY",
             400,
             "Too many parameters: use 'geneName' xor 'chrom'",
         ),
         (
-            "/records?modification=2&organism=3&technology=2&rnaType=WTS&taxaId=9606&geneName=GENE&chromStart=1",
+            "/records?modification=2&organism=3&technology=2&rnaType=WTS&assembly=GRCh38&geneName=GENE&chromStart=1",
             400,
             "Unused parameters: 'chromStart' and 'chromEnd' require 'chrom'",
         ),
         (
-            "/records?modification=2&organism=3&technology=2&rnaType=WTS&taxaId=9606&chrom=ANY&chromEnd=1",
+            "/records?modification=2&organism=3&technology=2&rnaType=WTS&assembly=GRCh38&chrom=ANY&chromEnd=1",
             400,
             "Unused parameter: 'chromEnd' requires 'chromStart'",
         ),
         (
-            "/records?by=gene&rnaType=WTS&taxaId=9606&geneName=ANY",
+            "/records?by=gene&rnaType=WTS&assembly=GRCh38&geneName=ANY",
             200,
             None,
         ),
         (
-            "/records?by=gene&rnaType=WTS&taxaId=9606&chrom=1&chromStart=2",
+            "/records?by=gene&rnaType=WTS&assembly=GRCh38&chrom=1&chromStart=2",
             400,
             "Missing required parameter: 'chromEnd'",
         ),
         (
-            "/records?by=gene&rnaType=WTS&taxaId=9606",
+            "/records?by=gene&rnaType=WTS&assembly=GRCh38",
             400,
             "Missing required parameter: 'geneName' xor 'chrom'",
         ),
         (
-            "/records?modification=2&organism=3&technology=2&rnaType=WTS2&taxaId=9606",
+            "/records?modification=2&organism=3&technology=2&rnaType=WTS2&assembly=GRCh38",
             501,
             "rnaType 'WTS2' not implemented",
         ),
@@ -525,7 +544,7 @@ def test_get_modification_records(
 
 def test_page_limit(test_client, mock_services):
     result = test_client.get(
-        "/records?by=gene&rnaType=WTS&taxaId=9606&geneName=ANY&limit=0"
+        "/records?by=gene&rnaType=WTS&assembly=GRCh38&geneName=ANY&limit=0"
     )
     assert result.status_code == 400
     assert result.json["message"] == "Parameter 'limit' must be a positive integer"
@@ -535,11 +554,11 @@ def test_page_limit(test_client, mock_services):
     "url,func",
     [
         (
-            "/records?modification=2&organism=3&technology=2&rnaType=WTS&taxaId=9606",
+            "/records?modification=2&organism=3&technology=2&rnaType=WTS&assembly=GRCh38",
             "get_modification_records_by_selection",
         ),
         (
-            "/records?by=gene&rnaType=WTS&taxaId=9606&chrom=1&chromStart=1&chromEnd=10000",
+            "/records?by=gene&rnaType=WTS&assembly=GRCh38&chrom=1&chromStart=1&chromEnd=10000",
             "get_modification_records_by_gene",
         ),
     ],
@@ -558,7 +577,7 @@ def test_multisort_fail(test_client, mock_services, mocker, url, func):
 
 @pytest.mark.freeze_time("2026-08-24 20:00:00")
 def test_get_modification_records_as_csv(test_client, mock_services):
-    url = "/records?format=csv&modification=2&organism=3&technology=2&rnaType=WTS&taxaId=9606"
+    url = "/records?format=csv&modification=2&organism=3&technology=2&rnaType=WTS&assembly=GRCh38"
     response = test_client.get(url)
     assert response.status_code == 200
     assert response.mimetype == "text/csv"
@@ -579,6 +598,7 @@ def test_get_modification_records_as_csv(test_client, mock_services):
             "EUFID": "dataset00001",
             "Technology": "Technology 1",
             "Organism": "9606",
+            "Assembly": "GRCh38",
             "Cell/Tissue": "Cell type 1",
             "Feature": "",
             "Gene": "",
@@ -588,7 +608,7 @@ def test_get_modification_records_as_csv(test_client, mock_services):
 
 
 def test_get_modification_sites(test_client, mock_services):
-    url = "/sites?chrom=1&chromStart=944239&chromEnd=944240&strand=-&taxaId=9606"
+    url = "/sites?chrom=1&chromStart=944239&chromEnd=944240&strand=-&assembly=GRCh38"
     response = test_client.get(url)
     expected_records = [
         {**r, "strand": r["strand"].value}
@@ -606,22 +626,22 @@ def test_get_modification_sites(test_client, mock_services):
         ("&strand=.", Strand.UNDEFINED),
     ],
 )
-def test_get_modification_sites_by_taxa_and_strand(
+def test_get_modification_sites_by_assembly_and_strand(
     test_client, mock_services, mocker, strand, expected
 ):
     spy = mocker.spy(MockModificationService, "get_modification_site")
-    url = f"/sites?chrom=1&chromStart=944239&chromEnd=944240&taxaId=10090{strand}"
+    url = f"/sites?chrom=1&chromStart=944239&chromEnd=944240&assembly=GRCm39{strand}"
     response = test_client.get(url)
     assert response.status_code == 200
-    spy.assert_called_once_with(10090, "1", 944239, 944240, expected)
+    spy.assert_called_once_with(2, "1", 944239, 944240, expected)
 
 
 @pytest.mark.parametrize(
     "url",
     [
-        "/sites?chrom=1&chromStart=944239&chromEnd=944240&taxaId=9606",
-        "/sites/context?window=1&chrom=1&chromStart=944239&chromEnd=944240&taxaId=9606",
-        "/sites/targets?target=MIRNA&taxaId=9606&chrom=1&chromStart=3284723&chromEnd=3284724",
+        "/sites?chrom=1&chromStart=944239&chromEnd=944240&assembly=GRCh38",
+        "/sites/context?window=1&chrom=1&chromStart=944239&chromEnd=944240&assembly=GRCh38",
+        "/sites/targets?target=MIRNA&assembly=GRCh38&chrom=1&chromStart=3284723&chromEnd=3284724",
     ],
 )
 def test_get_modification_sites_missing_strand(test_client, mock_services, url):
@@ -631,14 +651,14 @@ def test_get_modification_sites_missing_strand(test_client, mock_services, url):
 
 
 def test_get_modification_sites_bad_strand(test_client, mock_services):
-    url = "/sites?chrom=1&chromStart=944239&chromEnd=944240&taxaId=9606&strand=x"
+    url = "/sites?chrom=1&chromStart=944239&chromEnd=944240&assembly=GRCh38&strand=x"
     response = test_client.get(url)
     assert response.status_code == 400
 
 
 def test_get_modification_context(test_client, mock_services):
     response = test_client.get(
-        "/sites/context?window=1&chrom=1&chromEnd=944240&chromStart=944239&strand=-&taxaId=9606"
+        "/sites/context?window=1&chrom=1&chromEnd=944240&chromStart=944239&strand=-&assembly=GRCh38"
     )
     assert response.status_code == 200
     assert response.json == {"context": "ACGTAACCGCC"}
@@ -654,20 +674,20 @@ def test_get_modification_context_file_not_found(
     )
 
     response = test_client.get(
-        "/sites/context?window=5&chrom=1&chromEnd=944240&chromStart=944239&strand=-&taxaId=9606"
+        "/sites/context?window=5&chrom=1&chromEnd=944240&chromStart=944239&strand=-&assembly=GRCh38"
     )
     assert response.status_code == 200
     assert response.json == {"context": ""}
     assert caplog.messages == [
-        "Not implemented for taxon '9606': returning empty context!"
+        "Not implemented for assembly 'GRCh38': returning empty context!"
     ]
 
 
 @pytest.mark.parametrize(
     "url",
     [
-        "/sites/targets?target=MIRNA&taxaId=9606&chrom=1&chromStart=3284723&chromEnd=3284724&strand=%2B",
-        "sites/targets?target=RBP&taxaId=9606&chrom=1&chromStart=2403131&chromEnd=2403132&strand=%2B",
+        "/sites/targets?target=MIRNA&assembly=GRCh38&chrom=1&chromStart=3284723&chromEnd=3284724&strand=%2B",
+        "sites/targets?target=RBP&assembly=GRCh38&chrom=1&chromStart=2403131&chromEnd=2403132&strand=%2B",
     ],
 )
 def test_get_modification_targets(test_client, mock_services, url):
@@ -680,7 +700,7 @@ def test_get_modification_targets(test_client, mock_services, url):
 
 
 def test_get_modification_targets_empty(test_client, mock_services, caplog):
-    url = "/sites/targets?target=MIRNA&taxaId=7227&chrom=1&chromStart=3284723&chromEnd=3284724&strand=%2B"
+    url = "/sites/targets?target=MIRNA&assembly=BDGP6.46&chrom=1&chromStart=3284723&chromEnd=3284724&strand=%2B"
     result = test_client.get(url)
     assert result.status == "200 OK"
     assert (
@@ -691,6 +711,52 @@ def test_get_modification_targets_empty(test_client, mock_services, caplog):
         (
             "scimodom.api.modification",
             30,
-            "Not implemented for taxon '7227': returning empty response!",
+            "Not implemented for assembly 'BDGP6.46': returning empty response!",
         )
     ]
+
+
+@pytest.mark.parametrize(
+    "url,status,message",
+    [
+        (
+            "/sites?chrom=1&chromStart=944239&chromEnd=944240&strand=-",
+            400,
+            "Missing required parameter: 'assembly'",
+        ),
+        (
+            "/sites?chrom=1&chromStart=944239&chromEnd=944240&strand=-"
+            "&assembly=grch38",
+            404,
+            "assembly 'grch38' not found",
+        ),
+        (
+            "/records?by=gene&rnaType=WTS&assembly=hg38&geneName=ANY",
+            404,
+            "assembly 'hg38' not found",
+        ),
+    ],
+)
+def test_assembly_is_required_and_checked(
+    test_client, mock_services, url, status, message
+):
+    response = test_client.get(url)
+    assert response.status_code == status
+    assert response.json["message"] == message
+
+
+def test_get_modification_records_selection_not_on_assembly(test_client, mock_services):
+    # the selection exists, but not with records on that assembly
+    mock = MockAssemblyService.ASSEMBLIES
+    mock.append(Assembly(id=3, name="GRCh37", taxa_id=9606))
+    try:
+        response = test_client.get(
+            "/records?modification=2&organism=3&technology=2&rnaType=WTS"
+            "&assembly=GRCh37"
+        )
+    finally:
+        mock.pop()
+    assert response.status_code == 404
+    assert response.json["message"] == (
+        "(modification, organism, technology, assembly) '(2, 3, 2, 3)' not found."
+    )

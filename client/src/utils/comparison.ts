@@ -13,8 +13,8 @@ interface ComparisonDatasets {
   datasets: Dataset[]
 }
 
+// reference datasets, on one assembly: the comparison is on that assembly
 interface ResultStepA {
-  taxaId: number
   datasets: Dataset[]
   remainingDatasets: Dataset[]
 }
@@ -53,7 +53,6 @@ function getCompareParams(
       }
 
   return {
-    taxaId: resultStepA.taxaId,
     reference: resultStepA.datasets.map((x) => x.dataset_id),
     ...paramsStepB,
     strandAware: resultStepC?.strandAware === true

@@ -35,8 +35,6 @@ from sqlalchemy.sql.operators import and_
 from scimodom.config import get_config
 from scimodom.database.database import get_session
 from scimodom.database.models import (
-    Assembly,
-    AssemblyVersion,
     BamFile,
     Dataset,
     Taxa,
@@ -214,21 +212,13 @@ class FileService:
 
     # Annotation incl. extended annotations
 
-    def get_annotation_dir(
-        self, taxa_id: int, assembly_name: str | None = None
-    ) -> Path:
+    def get_annotation_dir(self, taxa_id: int, assembly_name: str) -> Path:
         """Construct parent path to annotation files.
 
         :param taxa_id: Taxa ID
-        :param assembly_name: Assembly name. If None, it is inferred from
-        the current assembly version. Callers that know which assembly
-        they mean should pass it explicitly.
+        :param assembly_name: Assembly name
         :return: Path to annotation directory
         """
-        if assembly_name is None:
-            assembly_name = self._get_current_assembly_name_from_taxa_id(
-                taxa_id,
-            )
         organism = self._get_organism_from_taxa_id(taxa_id)
         return Path(
             self._get_annotation_parent_dir(),
@@ -241,15 +231,14 @@ class FileService:
         taxa_id: int,
         source: str,
         release: str,
-        assembly_name: str | None = None,
+        assembly_name: str,
     ) -> Path:
         """Construct path to the annotation files of one source and release.
 
         :param taxa_id: Taxa ID
         :param source: Annotation source e.g. "ensembl"
         :param release: Annotation release
-        :param assembly_name: Assembly name. If None, it is inferred from
-        the current assembly version.
+        :param assembly_name: Assembly name
         :return: Path to annotation release directory
         """
         return Path(
@@ -263,15 +252,14 @@ class FileService:
         taxa_id: int,
         source: str,
         release: str,
-        assembly_name: str | None = None,
+        assembly_name: str,
     ) -> Path:
         """Create the annotation directory of one source and release.
 
         :param taxa_id: Taxa ID
         :param source: Annotation source e.g. "ensembl"
         :param release: Annotation release
-        :param assembly_name: Assembly name. If None, it is inferred
-        from the current assembly version.
+        :param assembly_name: Assembly name
         :raise FileExistsError: If the directory already exists
         :return: Path to annotation release directory
         """
@@ -286,17 +274,22 @@ class FileService:
         return path
 
     def open_annotation_targets_file(
-        self, taxa_id: int, target_type: TargetsFileType, chrom: str
+        self,
+        taxa_id: int,
+        assembly_name: str,
+        target_type: TargetsFileType,
+        chrom: str,
     ) -> TextIO:
         """Open a target annotation file for reading.
 
         :param taxa_id: Taxa ID
+        :param assembly_name: Assembly name
         :param target_type: Which file to open
         :param chrom: Chromosome (for split targets file)
         :return: File handle
         """
         path = Path(
-            self.get_annotation_dir(taxa_id),
+            self.get_annotation_dir(taxa_id, assembly_name),
             target_type.value(chrom=chrom),
         )
         return open(path, "r")
@@ -518,7 +511,8 @@ class FileService:
         self,
         taxa_id: int,
         file_type: AssemblyFileType,
-        assembly_name: str | None = None,
+        assembly_name: str,
+        *,
         chrom: str | None = None,
         target_assembly_name: str | None = None,
     ) -> Path:
@@ -529,18 +523,18 @@ class FileService:
 
         :param taxa_id: Taxa ID
         :param file_type: Type of assembly file
-        :param assembly_name: Assembly name. For a chain file, the source
-        assembly (required). For any other file, the assembly the file
-        belongs to; if None, the current assembly.
+        :param assembly_name: Assembly name. For a chain file,
+        the source assembly; for any other file, the assembly the file
+        belongs to.
         :param chrom: Required if file_type is DNA, DNA_IDX, or DNA_BGZ.
-        :param target_assembly_name: Chain file only, the target assembly.
-        If None, the current assembly.
+        :param target_assembly_name: Chain file only, the target assembly
+        (required).
         :raise ValueError: If missing or unexpected arguments
         :return: Full path to file
         """
         if AssemblyFileType.is_chain(file_type):
-            if assembly_name is None:
-                raise ValueError("Missing required parameter 'assembly_name'.")
+            if target_assembly_name is None:
+                raise ValueError("Missing required parameter 'target_assembly_name'.")
             return self._get_chain_file_path(
                 taxa_id, assembly_name, target_assembly_name
             )
@@ -549,8 +543,6 @@ class FileService:
             raise ValueError(
                 "Unexpected parameter 'target_assembly_name' (chain file only)."
             )
-        if assembly_name is None:
-            assembly_name = self._get_current_assembly_name_from_taxa_id(taxa_id)
         file_name = file_type.value
         if AssemblyFileType.is_fasta(file_type):
             if chrom is None:
@@ -567,15 +559,20 @@ class FileService:
         self,
         taxa_id: int,
         file_type: AssemblyFileType,
-        assembly_name: str | None = None,
+        assembly_name: str,
     ) -> TextIO:
         """Open an assembly file for reading.
 
         :param taxa_id: Taxa ID
-        :param file_type: Type of assembly file (CHROM, INFO, RELEASE)
-        :param assembly_name: Assembly name. If None, the current assembly.
+        :param file_type: Type of assembly file (MANIFEST, CHROM, INFO,
+        RELEASE)
+        :param assembly_name: Assembly name
         :raise NotImplementedError: If file_type is CHAIN,
         DNA, DNA_IDX, DNA_BGZ.
+        :raise NoResultFound: If no such taxon (not for an existing
+        assembly, which references its taxon)
+        :raise OSError: If the file cannot be opened, e.g.
+        FileNotFoundError if the assembly has no such file
         :return: Opened file handle for reading
         """
         if AssemblyFileType.is_chain(file_type) or AssemblyFileType.is_fasta(file_type):
@@ -589,7 +586,7 @@ class FileService:
         self,
         taxa_id: int,
         file_type: AssemblyFileType,
-        assembly_name: str | None = None,
+        assembly_name: str,
     ) -> TextIO:
         """Open an assembly file for writing.
 
@@ -599,7 +596,7 @@ class FileService:
 
         :param taxa_id: Taxa ID
         :param file_type: Type of assembly file (CHROM, INFO, RELEASE)
-        :param assembly_name: Assembly name. If None, the current assembly.
+        :param assembly_name: Assembly name
         :raise NotImplementedError: If file_type is CHAIN,
         DNA, DNA_IDX, DNA_BGZ.
         :return: Opened file handle for writing
@@ -616,7 +613,7 @@ class FileService:
         self,
         taxa_id: int,
         assembly_name: str,
-        target_assembly_name: str | None = None,
+        target_assembly_name: str,
     ) -> BinaryIO:
         """Create chain file for writing (binary mode).
 
@@ -627,9 +624,8 @@ class FileService:
         :type taxa_id: int
         :param assembly_name: Source assembly name
         :type assembly_name: str
-        :param target_assembly_name: Target assembly name. If None, the
-        current assembly.
-        :type target_assembly_name: str | None
+        :param target_assembly_name: Target assembly name
+        :type target_assembly_name: str
         :return: Opened file handle for writing
         :rtype: BinaryIO
         """
@@ -641,7 +637,7 @@ class FileService:
         self,
         taxa_id: int,
         assembly_name: str,
-        target_assembly_name: str | None = None,
+        target_assembly_name: str,
     ) -> None:
         """Remove a chain file created by create_chain_file.
 
@@ -649,14 +645,13 @@ class FileService:
 
         :param taxa_id: Taxa ID
         :param assembly_name: Source assembly name
-        :param target_assembly_name: Target assembly name. If None, the
-        current assembly.
+        :param target_assembly_name: Target assembly name
         :raises FileNotFoundError: If there is no chain file
         """
         self._get_chain_file_path(taxa_id, assembly_name, target_assembly_name).unlink()
 
     def create_dna_sequence_file(
-        self, taxa_id: int, chrom: str, assembly_name: str | None = None
+        self, taxa_id: int, chrom: str, assembly_name: str
     ) -> BinaryIO:
         """Create DNA sequence file for writing (binary mode).
 
@@ -667,8 +662,8 @@ class FileService:
         :type taxa_id: int
         :param chrom: Chromosome
         :type chrom: str
-        :param assembly_name: Assembly name. If None, the current assembly.
-        :type assembly_name: str | None
+        :param assembly_name: Assembly name
+        :type assembly_name: str
         :return: Opened file handle for writing
         :rtype: BinaryIO
         """
@@ -682,7 +677,7 @@ class FileService:
         return self._safe_create_file(path, "xb", opener=_write_opener)
 
     def index_dna_sequence_file(
-        self, taxa_id: int, chrom: str, assembly_name: str | None = None
+        self, taxa_id: int, chrom: str, assembly_name: str
     ) -> None:
         """Index a DNA sequence file.
 
@@ -693,8 +688,8 @@ class FileService:
         :type taxa_id: int
         :param chrom: Chromosome
         :type chrom: str
-        :param assembly_name: Assembly name. If None, the current assembly.
-        :type assembly_name: str | None
+        :param assembly_name: Assembly name
+        :type assembly_name: str
         """
         gz_dna_sequence_file = self.get_assembly_file_path(
             taxa_id,
@@ -718,45 +713,27 @@ class FileService:
         """
         rmtree(self._get_assembly_dir(taxa_id, assembly_name))
 
-    def check_if_assembly_exists(
-        self, taxa_id: int, assembly_name: str | None = None
-    ) -> bool:
+    def check_if_assembly_exists(self, taxa_id: int, assembly_name: str) -> bool:
         """Check if directory structure and files exist for a given assembly.
 
-        The current assembly is expected to be complete
-        (manifest, chrom.sizes, and all DNA sequence files), any
-        other assembly only needs its chain file. The file content
-        is not validated.
+        An assembly is expected to be complete (manifest, chrom.sizes,
+        and all DNA sequence files); chain files are optional. The file
+        content is not validated.
 
         :param taxa_id: Taxa ID
-        :param assembly_name: Assembly name. If None, or if it is the
-        name of the current assembly, the current assembly is checked.
-        :raise FileExistsError: If the directory of the current
-        assembly is not empty, but files are missing. The missing
-        files are given as notes.
+        :param assembly_name: Assembly name
+        :raise FileExistsError: If the directory of the assembly is not
+        empty, but files are missing. The missing files are given as
+        notes.
         :return: True if all required files exist, else False. A
         missing or empty assembly directory returns False.
         """
-        current_assembly_name = self._get_current_assembly_name_from_taxa_id(
-            taxa_id,
-        )
-        if assembly_name is None or assembly_name == current_assembly_name:
-            return self._check_if_current_assembly_exists(
-                taxa_id, current_assembly_name
-            )
-        return self.get_assembly_file_path(
-            taxa_id, AssemblyFileType.CHAIN, assembly_name=assembly_name
-        ).is_file()
-
-    def _check_if_current_assembly_exists(
-        self, taxa_id: int, assembly_name: str
-    ) -> bool:
         assembly_dir = self._get_assembly_dir(taxa_id, assembly_name)
         if not assembly_dir.is_dir() or not any(assembly_dir.iterdir()):
             return False
         missing = [
             p
-            for p in self._get_expected_current_files(taxa_id, assembly_name)
+            for p in self._get_expected_files(taxa_id, assembly_name)
             if not p.is_file()
         ]
         if missing:
@@ -768,9 +745,7 @@ class FileService:
             raise exc
         return True
 
-    def _get_expected_current_files(
-        self, taxa_id: int, assembly_name: str
-    ) -> list[Path]:
+    def _get_expected_files(self, taxa_id: int, assembly_name: str) -> list[Path]:
         paths = [
             self.get_assembly_file_path(taxa_id, file_type, assembly_name=assembly_name)
             for file_type in AssemblyFileType.common()
@@ -808,10 +783,8 @@ class FileService:
         )
 
     def _get_chain_file_path(
-        self, taxa_id: int, assembly_name: str, target_assembly_name: str | None
+        self, taxa_id: int, assembly_name: str, target_assembly_name: str
     ) -> Path:
-        if target_assembly_name is None:
-            target_assembly_name = self._get_current_assembly_name_from_taxa_id(taxa_id)
         return Path(
             self._get_assembly_dir(taxa_id, target_assembly_name),
             self.CHAIN_DEST,
@@ -824,13 +797,6 @@ class FileService:
     def _get_organism_from_taxa_id(self, taxa_id: int) -> str:
         return self._session.execute(
             select(Taxa.name).filter_by(id=taxa_id)
-        ).scalar_one()
-
-    def _get_current_assembly_name_from_taxa_id(self, taxa_id: int) -> str:
-        return self._session.execute(
-            select(Assembly.name)
-            .join(AssemblyVersion, Assembly.version == AssemblyVersion.version_num)
-            .where(Assembly.taxa_id == taxa_id)
         ).scalar_one()
 
     # uploaded files

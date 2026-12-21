@@ -50,6 +50,10 @@ function getFilters(searchString: string = ''): MyFilters {
       operator: FilterOperator.AND,
       constraints: [{ value: null, matchMode: FilterMatchMode.EQUALS }]
     },
+    assembly_name: {
+      operator: FilterOperator.AND,
+      constraints: [{ value: null, matchMode: FilterMatchMode.EQUALS }]
+    },
     cto: {
       operator: FilterOperator.AND,
       constraints: [{ value: null, matchMode: FilterMatchMode.EQUALS }]
@@ -134,6 +138,7 @@ onMounted(async () => {
               'modifications',
               'tech',
               'taxa_short_name',
+              'assembly_name',
               'cto'
             ]"
             paginatorTemplate="FirstPageLink PrevPageLink CurrentPageReport NextPageLink LastPageLink  RowsPerPageDropdown"
@@ -190,7 +195,7 @@ onMounted(async () => {
             <Column field="project_id" header="SMID" style="display: none"></Column>
             <Column field="project_title" header="Project title" style="display: none"></Column>
             <Column field="dataset_id" header="EUFID" style="width: 5%"></Column>
-            <Column field="dataset_title" header="Dataset title" style="width: 30%"></Column>
+            <Column field="dataset_title" header="Dataset title" style="width: 25%"></Column>
             <Column field="rna_type" header="RNA" filterField="rna_type" style="width: 5%">
               <template #body="{ data }">
                 {{ data.rna_type }}
@@ -237,6 +242,24 @@ onMounted(async () => {
                   type="text"
                   class="p-column-filter"
                   placeholder="Search by organism"
+                />
+              </template>
+            </Column>
+            <Column
+              field="assembly_name"
+              header="Assembly"
+              filterField="assembly_name"
+              style="width: 5%"
+            >
+              <template #body="{ data }">
+                {{ data.assembly_name }}
+              </template>
+              <template #filter="{ filterModel }">
+                <InputText
+                  v-model="filterModel.value"
+                  type="text"
+                  class="p-column-filter"
+                  placeholder="Search by assembly"
                 />
               </template>
             </Column>

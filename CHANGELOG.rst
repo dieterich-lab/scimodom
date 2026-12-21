@@ -17,6 +17,7 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Modification site table: only records of other datasets with the same modification (name) are listed :issue:`214`
 - Annotation of organisms whose gene identifiers are imported by Ensembl (FlyBase, WormBase) :issue:`157`
 - Explicit assembly name ignored for assembly files other than chain files :issue:`157`
+- Duplicate dataset check: no longer fails with overlapping sets of modifications :issue:`214`
 
 **Changed**
 
@@ -36,6 +37,17 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - Datasets and selections record the assembly of their records :issue:`214`
 - API: the annotation ``release`` is a string :issue:`214`
 - bedRMod export: the header assembly and annotation version come from the dataset :issue:`214`
+- No current assembly: ``assembly_version`` and ``assembly.version`` are removed; records are stored, searched, and compared on the assembly they were submitted on; an assembly accepts records once it has a current annotation :issue:`214`
+- Upload: no liftover; the header assembly must be the assembly of the form, with a current annotation for the source of the RNA type :issue:`214`
+- Compare: records are compared on the assembly of the reference datasets (one assembly); comparison datasets must be on it; an uploaded bedRMod file is lifted over to it if needed :issue:`214`
+- Duplicate dataset: same project, title, organism, technology, assembly, and set of modifications :issue:`214`
+- ``flask assembly add`` adds the assembly of an Ensembl release, and chain files to it; ``flask annotation add`` adds the first annotation of a source to an assembly, which becomes current (checked before the confirmation, refused if the assembly has one); ``flask assembly list`` shows assemblies with their current annotations :issue:`214`
+- Project selections name their assembly (``project_selection.assembly_id``), which must have a current annotation for the source of the RNA type; ``flask project add-selection`` takes ``--assembly`` :issue:`214`
+- ``flask setup upsert`` reads seed data only: assemblies and annotations are added by command :issue:`214`
+- API: ``assembly`` (name, exact match) is required for ``/catalogs/chromosomes``, ``/modifications/records``, ``/sites``, ``/sites/context`` and ``/sites/targets``, which no longer take ``taxaId``; a missing assembly is a *400*, an unknown one a *404*; ``taxaId`` is no longer a parameter of comparisons :issue:`214`
+- API: ``/catalogs/assemblies`` is removed: the available assemblies are those with a current annotation; ``/catalogs/annotations`` takes optional ``assembly``, ``rnaType`` (the source of its annotations, *i.e.* the assemblies available for it), and ``state`` (``live``: annotations of datasets, ``ready``: none yet), and each annotation carries its ``state`` :issue:`214`
+- API: selections, project selections, datasets, and records carry their assembly (records: ``assembly_name``, also in the CSV export) :issue:`214`
+- Client: organisms are selected with their assembly, *e.g.* "HeLa · H. sapiens (GRCh38)"; the upload form offers the project selections with their assembly; the project request form offers the assemblies available for the RNA type; Browse shows the assembly :issue:`214`
 
 **Added**
 

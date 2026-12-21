@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import TreeSelect from 'primevue/treeselect'
 import {
   type Technology,
+  type SelectionBase,
   getTechnologiesByModificationIdsAndOrganismId,
   resolveSelections
 } from '@/services/selection'
@@ -17,7 +18,10 @@ import {
   type TreeNode
 } from '@/utils/primevue'
 
-export interface Props extends GenericFieldProps, TechnologySelectionExtraProps {}
+export interface Props extends GenericFieldProps, TechnologySelectionExtraProps {
+  // choose from these selections (e.g. of a project) instead of all selections
+  selections?: SelectionBase[]
+}
 
 const props = withDefaults(defineProps<Props>(), {
   ...GENERIC_FIELD_DEFAULTS,
@@ -35,16 +39,17 @@ const rawOptions = ref<Technology[]>([])
 const options = ref<TreeNode[]>([])
 
 watch(
-  () => [props.modificationIds, props.organismId],
+  () => [props.modificationIds, props.organismId, props.assemblyId, props.selections],
   () => {
-    const { modificationIds, organismId } = props
+    const { modificationIds, organismId, assemblyId } = props
     if (modificationIds && organismId) {
-      resolveSelections()
+      resolveSelections(props.selections)
         .then((available) => {
           const data = getTechnologiesByModificationIdsAndOrganismId(
             available,
             modificationIds,
-            organismId
+            organismId,
+            assemblyId
           )
           rawOptions.value = data
           options.value = getOptionsForPrimvueTreeSelect(data, ['meth', 'tech'], 'technology_id')

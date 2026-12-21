@@ -2,16 +2,17 @@ import {
   type Selection,
   type ModificationType,
   type Technology,
-  type Cto
+  type TaxaInAssembly,
+  type CtoInAssembly
 } from '@/services/selection'
-import { type Taxa } from '@/services/taxa'
 import type { Chrom } from '@/services/chrom'
 
 type SearchBy = 'Modification' | 'Gene/Chrom'
 interface PrimarySearchParameters {
   selections: Selection[]
-  taxa: Taxa
-  cto?: Cto
+  // records are searched on its assembly
+  taxa: TaxaInAssembly
+  cto?: CtoInAssembly
   modificationType?: ModificationType
   technologies?: Technology[]
   rna_type: 'WTS' // Will this be variable at some point???

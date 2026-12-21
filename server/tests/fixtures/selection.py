@@ -62,7 +62,8 @@ def selection(Session, setup):  # noqa
 def project_selection(Session, project, selection):  # noqa
     """Selections of project '12345678'.
 
-    Same as the selection fixture (the second project has no selection).
+    Same as the selection fixture, on assembly 1 (the second project
+    has no selection).
     """
     session = Session()
     # (modification, organism, technology)
@@ -74,6 +75,7 @@ def project_selection(Session, project, selection):  # noqa
                 modification_id=modification_id,
                 organism_id=organism_id,
                 technology_id=technology_id,
+                assembly_id=1,
             )
             for modification_id, organism_id, technology_id in combinations
         ]

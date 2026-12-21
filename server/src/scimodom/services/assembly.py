@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from requests.exceptions import HTTPError
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
 
 from scimodom.database.database import get_session
-from scimodom.database.models import Assembly, AssemblyVersion, Taxa
+from scimodom.database.models import Assembly, Taxa
 from scimodom.services.ensembl import (
     EnsemblAssemblyClient,
     get_ensembl_assembly_client,
@@ -21,9 +21,7 @@ from scimodom.services.external import ExternalService, get_external_service
 from scimodom.services.file import FileService, get_file_service
 from scimodom.services.web import WebService, get_web_service, is_not_found
 from scimodom.utils.specs.enums import (
-    AnnotationSource,
     AssemblyFileType,
-    Identifiers,
     ImportLimits,
 )
 from scimodom.utils.specs.manifest import (
@@ -33,7 +31,6 @@ from scimodom.utils.specs.manifest import (
     get_provider,
     get_release,
 )
-from scimodom.utils.utils import gen_short_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +44,8 @@ class AssemblyManifestNotFoundError(Exception):
 
 
 class AssemblyVersionError(Exception):
-    """Exception for handling an Assembly version mismatch."""
+    """Exception for handling a mismatch with the provider, e.g. the
+    release served by an archive, or the assembly of a release."""
 
 
 class AssemblyAbortedError(Exception):
@@ -68,6 +66,11 @@ class AssemblyService:
     This service orchestrates the database, the file system, and
     the downloads. Everything specific to Ensembl is delegated
     to EnsemblAssemblyClient.
+
+    Every assembly is added the same way, with its files, from one
+    provider release recorded in its manifest. An assembly exists in
+    the database only once its files exist. None is "current": records
+    are on the assembly they were submitted on.
 
     :param session: SQLAlchemy ORM session
     :param external_service: External service instance
@@ -90,45 +93,6 @@ class AssemblyService:
         self._file_service = file_service
         self._ensembl_client = ensembl_client
 
-    @property
-    def _version(self) -> str:
-        """Current assembly version.
-
-        This is read from the database on each access (not cached).
-        """
-        return self._session.execute(
-            select(AssemblyVersion.version_num),
-        ).scalar_one()
-
-    def is_current_assembly(self, assembly: Assembly) -> bool:
-        """Check if assembly version matches current version.
-
-        :param assembly: Assembly instance
-        :return: True if assembly version is
-        the same as database version, else False
-        """
-        return assembly.version == self._version
-
-    def get_current(self, taxa_id: int) -> Assembly:
-        """Retrieve the current assembly for taxa_id.
-
-        :param taxa_id: NCBI taxon
-        :raise NoResultFound: If no assembly for the current version
-        :return: Assembly
-        """
-        return self._session.execute(
-            select(Assembly).filter_by(taxa_id=taxa_id, version=self._version)
-        ).scalar_one()
-
-    def get_name_for_version(self, taxa_id: int) -> str:
-        """Get assembly name for current version.
-
-        :param taxa_id: NCBI taxon
-        :raise NoResultFound: If no assembly for the current version
-        :return: Assembly name
-        """
-        return self.get_current(taxa_id).name
-
     def get_by_id(self, assembly_id: int) -> Assembly:
         """Retrieve assembly by ID.
 
@@ -138,78 +102,68 @@ class AssemblyService:
         """
         return self._session.get_one(Assembly, assembly_id)
 
-    def get_by_taxa_and_name(
-        self,
-        taxa_id: int,
-        assembly_name: str,
-    ) -> Assembly:
-        """Retrieve assembly by taxa ID and name.
+    def get_by_name(self, assembly_name: str) -> Assembly:
+        """Retrieve assembly by name.
 
-        :param taxa_id: Taxonomy ID
+        Assembly names are unique. They are compared exactly: the
+        database collation ignores case, so the name found is checked.
+        Callers given a taxon check that the assembly is of that taxon.
+
         :param assembly_name: Assembly name
         :raise NoResultFound: If no such assembly.
         :return: Assembly
         """
-        return self._session.execute(
-            select(Assembly).filter_by(taxa_id=taxa_id, name=assembly_name)
+        assembly = self._session.execute(
+            select(Assembly).filter_by(name=assembly_name)
         ).scalar_one()
+        if assembly.name != assembly_name:
+            raise NoResultFound(f"No assembly '{assembly_name}'.")
+        return assembly
 
-    def get_assemblies(
-        self, taxa_id: int | None = None, current: bool | None = None
-    ) -> list[dict[str, Any]]:
-        """Get installed assemblies.
+    def get_assemblies(self, taxa_id: int | None = None) -> list[dict[str, Any]]:
+        """Get assemblies, for administration (flask assembly list).
 
-        The snapshot is that of the taxon, not of the assembly:
-        there is one manifest per taxon, written for the current
-        assembly, and add_assembly installs every other assembly of
-        that taxon from the release it records, i.e. they all come
-        from the same snapshot.
+        Whether records can be added to an assembly depends on its
+        current annotations, by source, cf. AnnotationService: the API
+        lists those (GET /catalogs/annotations), not assemblies.
 
         :param taxa_id: NCBI taxon or None
-        :param current: True for the current assemblies only, False
-        for the others only, or None for all of them
-        :return: Assemblies
+        :return: Assemblies, with the release their files come from
         """
-        version = self._version
         query = select(Assembly, Taxa).join(Taxa, Assembly.inst_taxa)
         if taxa_id is not None:
             query = query.where(Assembly.taxa_id == taxa_id)
-        if current is not None:
-            query = query.where(
-                Assembly.version == version if current else Assembly.version != version
+        return [
+            {
+                "id": row.Assembly.id,
+                "name": row.Assembly.name,
+                "alt_name": row.Assembly.alt_name,
+                "taxa_id": row.Assembly.taxa_id,
+                "taxa_name": row.Taxa.name,
+                "source": self._get_installed_source(row.Assembly),
+            }
+            for row in self._session.execute(
+                query.order_by(Assembly.taxa_id, Assembly.name)
             )
+        ]
 
-        sources: dict[int, dict | None] = {}
-        catalog = []
-        for row in self._session.execute(
-            query.order_by(Assembly.taxa_id, Assembly.name)
-        ):
-            if row.Assembly.taxa_id not in sources:
-                sources[row.Assembly.taxa_id] = self._get_installed_source(
-                    row.Assembly.taxa_id
-                )
-            catalog.append(
-                {
-                    "id": row.Assembly.id,
-                    "name": row.Assembly.name,
-                    "alt_name": row.Assembly.alt_name,
-                    "taxa_id": row.Assembly.taxa_id,
-                    "taxa_name": row.Taxa.name,
-                    "current": row.Assembly.version == version,
-                    "source": sources[row.Assembly.taxa_id],
-                }
-            )
-        return catalog
+    def get_chroms(self, assembly: Assembly) -> list[dict[str, str | int]]:
+        """Get the content of `CHROM file` of an assembly.
 
-    def get_chroms(self, taxa_id: int) -> list[dict[str, str | int]]:
-        """Get the content of `CHROM file` for the current version.
-
-        :param taxa_id: NCBI taxon
-        :raise AssemblyNotFoundError: If no current assembly
+        :param assembly: Assembly
+        :raise AssemblyNotFoundError: If the assembly has no files
         :return: chromosome names and their size
         """
         chroms = []
-        with self._open_assembly_file(taxa_id, AssemblyFileType.CHROM) as fh:
+        try:
+            fh = self._file_service.open_assembly_file(
+                assembly.taxa_id, AssemblyFileType.CHROM, assembly.name
+            )
+        except FileNotFoundError as exc:
+            raise AssemblyNotFoundError(
+                f"No files for assembly '{assembly.name}'."
+            ) from exc
+        with fh:
             for line in fh:
                 line = line.strip()
                 if not line:
@@ -218,29 +172,50 @@ class AssemblyService:
                 chroms.append({"chrom": chrom, "size": int(size.strip())})
         return chroms
 
+    def has_chain(self, assembly_name: str, target: Assembly) -> bool:
+        """Check if records on an assembly can be lifted over to another.
+
+        :param assembly_name: Source assembly name, e.g. from a file
+        header (it needs not exist in the database)
+        :param target: Target assembly
+        :return: True if the chain file exists
+        """
+        return self._file_service.get_assembly_file_path(
+            target.taxa_id,
+            AssemblyFileType.CHAIN,
+            assembly_name=assembly_name,
+            target_assembly_name=target.name,
+        ).is_file()
+
     def create_lifted_file(
         self,
-        assembly: Assembly,
+        assembly_name: str,
+        target: Assembly,
         raw_file: str,
         unmapped_file: str | None = None,
         threshold: float = ImportLimits.LIFTOVER.max,
     ) -> TextIO:
-        """Liftover records to current assembly.
+        """Liftover records to an assembly.
 
-        :param assembly: Assembly instance
+        :param assembly_name: Source assembly name
+        :param target: Target assembly
         :param raw_file: BED file to be lifted over
         :param unmapped_file: Unmapped features
         :param threshold: Threshold for raising LiftOverError
-        :raise AssemblyVersionError: If current assembly
+        :raise AssemblyVersionError: If source and target are the same
+        :raise LiftOverError: If too many records are unmapped
         :return: File handle pointing to the liftedOver features
         """
-        if self.is_current_assembly(assembly):
-            raise AssemblyVersionError("Cannot liftover for current assembly.")
+        if assembly_name == target.name:
+            raise AssemblyVersionError(
+                f"Cannot liftover from '{assembly_name}' to itself."
+            )
 
         chain_file = self._file_service.get_assembly_file_path(
-            assembly.taxa_id,
+            target.taxa_id,
             file_type=AssemblyFileType.CHAIN,
-            assembly_name=assembly.name,
+            assembly_name=assembly_name,
+            target_assembly_name=target.name,
         )
 
         raw_lines = self._file_service.count_lines(raw_file)
@@ -258,127 +233,131 @@ class AssemblyService:
             logger.warning(f"Liftover: {unmapped_lines} unmapped records.")
         return self._file_service.open_file_for_reading(lifted_file)
 
-    def add_assembly(self, taxa_id: int, assembly_name: str) -> None:
-        """Add an assembly other than the current one.
+    def get_provider_assembly_name(self, taxa_id: int, archive: str) -> str:
+        """Get the name of the assembly a provider release is on.
 
-        This installs the chain file that maps `assembly_name` onto the
-        current assembly, so it only handles assemblies other than the
-        current one. The current assembly must already exist, but
-        `assembly_name` may or may not exist; if it does, nothing
-        is done. Integrity is checked by asking both the file system
-        for the expected directory structure and the database for a
-        matching record.
-
-        :param taxa_id: Taxa ID
-        :param assembly_name: A valid assembly name.
-        :raise NoResultFound: If a required assembly is missing.
-        :raise AssemblyNotFoundError: If 'assembly_name' is not valid.
-        :raise AssemblyManifestNotFoundError: If the current assembly
-        has no manifest, i.e. it has not been created.
+        :param taxa_id: NCBI taxon
+        :param archive: Ensembl archive
+        :return: Assembly name, e.g. GRCh38
         """
-        if self._file_service.check_if_assembly_exists(taxa_id, assembly_name):
-            try:
-                self.get_by_taxa_and_name(taxa_id, assembly_name)
-                return
-            except NoResultFound as exc:
-                exc.add_note(
-                    f"Orphaned files detected: '{assembly_name}' has files on "
-                    "the system but no database record"
-                )
-                raise
-
-        try:
-            current_assembly_name = self.get_name_for_version(taxa_id)
-        except NoResultFound as exc:
-            exc.add_note(
-                "No database record for current assembly: "
-                f"Cannot add '{assembly_name}'"
-            )
-            raise
-        if assembly_name == current_assembly_name:
-            logger.warning(
-                f"Wrong method for current assembly '{assembly_name}'."
-                "Files are missing. Nothing was attempted."
-            )
-            return
-
-        valid_assembly_names = self.get_coord_system_versions(taxa_id)
-        if assembly_name not in valid_assembly_names:
-            raise AssemblyNotFoundError(
-                f"'{assembly_name}' for organism '{taxa_id}' not found. "
-                f"Valid assemblies are: '{' '.join(valid_assembly_names)}'"
-            )
-        self._create_version(
-            taxa_id, assembly_name, self._get_installed_release(taxa_id)
+        gene_build = self._ensembl_client.get_gene_build(
+            self._get_organism(taxa_id), archive
         )
+        return self._ensembl_client.get_coord_system_version(gene_build)
 
-    def create_current(
+    def create(
         self,
-        assembly: Assembly,
+        taxa_id: int,
+        assembly_name: str,
         release: int,
         archive: str,
-    ) -> None:
-        """Create directory and files for the current assembly version.
+        alt_name: str | None = None,
+    ) -> Assembly:
+        """Create an assembly: its files, then its database record.
 
-        There is no manifest to read the snapshot from yet, so the
-        caller must state which one is being installed.
+        An assembly with files and a record is left untouched. A record
+        without files (e.g. a former liftover source) gets its files.
 
-        :param assembly: Current assembly
+        :param taxa_id: NCBI taxon
+        :param assembly_name: Assembly name, that of the release
         :param release: Ensembl release to obtain the files from
         :param archive: Ensembl archive to obtain the files from
-        :raise AssemblyVersionError: If not current version, or if the
-        archive does not serve the requested release.
+        :param alt_name: Alternative name, e.g. hg38
+        :raise FileExistsError: If files exist without a record
+        :raise ValueError: If the assembly is of another taxon
+        :raise AssemblyVersionError: If the archive does not serve the
+        release, or the release is not on this assembly
         :raise AssemblyAbortedError: If fail to create files.
+        :return: Assembly
         """
-        if not self.is_current_assembly(assembly):
-            raise AssemblyVersionError(
-                f"Version mismatch for '{assembly.name}': "
-                f"Version is '{assembly.version}', "
-                f"but database provides '{self._version}'"
+        try:
+            assembly = self.get_by_name(assembly_name)
+        except NoResultFound:
+            assembly = Assembly(name=assembly_name, alt_name=alt_name, taxa_id=taxa_id)
+        if assembly.taxa_id != taxa_id:
+            raise ValueError(
+                f"Assembly '{assembly_name}' is of taxon '{assembly.taxa_id}', "
+                f"not '{taxa_id}'."
             )
-
-        if self._file_service.check_if_assembly_exists(
-            assembly.taxa_id,
-            assembly.name,
-        ):
-            return
+        if self._file_service.check_if_assembly_exists(taxa_id, assembly_name):
+            if assembly.id is None:
+                raise FileExistsError(
+                    f"Orphaned files detected: '{assembly_name}' has files on "
+                    "the system but no database record."
+                )
+            return assembly
 
         logger.info(
-            f"Setting up assembly '{assembly.name}' for current version "
+            f"Setting up assembly '{assembly_name}' "
             f"from Ensembl release {release} ({archive})..."
         )
-
         try:
             data_release_response = self._validate_release(archive, release)
             assembly_info = self._handle_gene_build(assembly, archive)
             self._write_manifest(
-                assembly.taxa_id,
+                assembly,
                 assembly_info,
                 release,
                 archive,
                 data_release_response=data_release_response,
             )
             self._handle_dna_sequences(assembly, release)
+            self._session.add(assembly)
+            self._session.commit()
         except AssemblyVersionError:
-            self._discard_assembly(assembly.taxa_id, assembly.name)
+            self._session.rollback()
+            self._discard_assembly_files(assembly)
             raise
         except Exception as exc:
-            self._discard_assembly(assembly.taxa_id, assembly.name)
+            self._session.rollback()
+            self._discard_assembly_files(assembly)
             raise AssemblyAbortedError(
-                f"Aborted: Could not create system files for '{assembly.name}'"
+                f"Aborted: Could not create system files for '{assembly_name}'"
             ) from exc
+        return assembly
 
-    def get_coord_system_versions(self, taxa_id: int) -> list[str]:
-        """Retrieve valid assemblies for a given taxon.
+    def add_chain(self, assembly: Assembly, assembly_name: str) -> None:
+        """Add the chain file from an assembly to another.
 
-        :param taxa_id: Taxonomy ID
-        :return: Valid assembly names
+        Downloaded from the release recorded in the manifest of the
+        target assembly, and stored with it. If the download fails, the
+        file is removed. Which chains to add, and how to report them,
+        is up to the caller, cf. get_coord_system_versions, has_chain.
+
+        :param assembly: Target assembly
+        :param assembly_name: Source assembly name
+        :raise AssemblyManifestNotFoundError: If the target assembly has
+        no manifest
+        :raise FileExistsError: If the chain file exists (it is kept)
+        :raise HTTPError: If the download fails, e.g. not found if the
+        provider does not serve this chain
         """
-        return get_coord_system_versions(self._read_manifest(taxa_id))
+        release = get_release(self._read_manifest(assembly))
+        url = self._ensembl_client.get_chain_file_url(
+            self._get_organism(assembly.taxa_id), assembly_name, assembly.name, release
+        )
+        # created first: an existing file is never discarded
+        fh = self._file_service.create_chain_file(
+            assembly.taxa_id, assembly_name, assembly.name
+        )
+        try:
+            with fh:
+                self._web_service.stream_request_to_file(url, fh)
+        except Exception:
+            self._discard_assembly_files(assembly, chain_from=assembly_name)
+            raise
+
+    def get_coord_system_versions(self, assembly: Assembly) -> list[str]:
+        """Retrieve the assemblies the provider maps onto an assembly.
+
+        :param assembly: Assembly
+        :return: Assembly names
+        """
+        return get_coord_system_versions(self._read_manifest(assembly))
 
     def migrate_manifest(
         self,
-        taxa_id: int,
+        assembly: Assembly,
         release: int,
         archive: str,
     ) -> Path:
@@ -389,115 +368,64 @@ class AssemblyService:
         the manifest is written through the file service, so it gets
         the same ownership and mode as every other assembly file.
 
-        :param taxa_id: Taxonomy ID
+        :param assembly: Assembly
         :param release: Release the existing files were obtained from
         :param archive: Archive the existing files were obtained from
-        :raise AssemblyNotFoundError: If no current assembly
         :raise FileNotFoundError: If info.json is missing
         :raise FileExistsError: If a manifest already exists
         :return: Path to the manifest
         """
-        with self._open_assembly_file(taxa_id, AssemblyFileType.INFO) as fh:
+        with self._file_service.open_assembly_file(
+            assembly.taxa_id, AssemblyFileType.INFO, assembly.name
+        ) as fh:
             assembly_info = json.load(fh)
         try:
-            with self._open_assembly_file(
-                taxa_id,
-                AssemblyFileType.RELEASE,
+            with self._file_service.open_assembly_file(
+                assembly.taxa_id, AssemblyFileType.RELEASE, assembly.name
             ) as fh:
                 data_release_response = json.load(fh)
         except FileNotFoundError:
             data_release_response = None
 
         self._write_manifest(
-            taxa_id,
+            assembly,
             assembly_info,
             release,
             archive,
             data_release_response=data_release_response,
         )
         return self._file_service.get_assembly_file_path(
-            taxa_id, AssemblyFileType.MANIFEST
+            assembly.taxa_id, AssemblyFileType.MANIFEST, assembly_name=assembly.name
         )
 
-    def _create_version(
-        self,
-        taxa_id: int,
-        assembly_name: str,
-        release: int,
-    ) -> None:
-        logger.info(f"Setting up a new assembly for '{assembly_name}'...")
-        try:
-            url = self._ensembl_client.get_chain_file_url(
-                self._get_organism(taxa_id),
-                assembly_name,
-                self.get_name_for_version(taxa_id),
-                release,
-            )
-            with self._file_service.create_chain_file(
-                taxa_id,
-                assembly_name,
-            ) as fh:
-                self._web_service.stream_request_to_file(url, fh)
-            self._add_assembly_record_if_missing(taxa_id, assembly_name)
-        except Exception as exc:
-            self._session.rollback()
-            # only the chain file: other files are left untouched
-            self._discard_assembly(taxa_id, assembly_name, chain_only=True)
-            raise AssemblyAbortedError(
-                f"Aborted: Could not add '{assembly_name}'"
-            ) from exc
-
-    def _add_assembly_record_if_missing(
-        self,
-        taxa_id: int,
-        assembly_name: str,
-    ) -> None:
-        try:
-            self.get_by_taxa_and_name(taxa_id, assembly_name)
-        except NoResultFound:
-            version_nums = (
-                self._session.execute(select(func.distinct(Assembly.version)))
-                .scalars()
-                .all()
-            )
-            version_num = gen_short_uuid(
-                Identifiers.ASSEMBLY.length,
-                version_nums,
-            )
-            assembly = Assembly(
-                name=assembly_name, taxa_id=taxa_id, version=version_num
-            )
-            self._session.add(assembly)
-            self._session.commit()
-
-    def _discard_assembly(
-        self,
-        taxa_id: int,
-        assembly_name: str,
-        chain_only: bool = False,
+    def _discard_assembly_files(
+        self, assembly: Assembly, chain_from: str | None = None
     ) -> None:
         # Clean-up after a failure, must never raise not to lose the
-        # original error. With chain_only, only the chain file of the
-        # assembly is removed (add_assembly), otherwise the whole assembly
-        # directory, only for an assembly being created (create_current):
-        # it is created only if its directory is missing or empty.
+        # original error. The files of the assembly (the directory is
+        # only created if missing or empty, cf.
+        # FileService.check_if_assembly_exists), or only the chain file
+        # from chain_from being created.
         try:
-            if chain_only:
-                self._file_service.delete_chain_file(taxa_id, assembly_name)
+            if chain_from is None:
+                self._file_service.delete_assembly(assembly.taxa_id, assembly.name)
             else:
-                self._file_service.delete_assembly(taxa_id, assembly_name)
+                self._file_service.delete_chain_file(
+                    assembly.taxa_id, chain_from, assembly.name
+                )
         except FileNotFoundError:
             # nothing was created before the failure
             pass
         except Exception:
+            what = "files" if chain_from is None else f"chain from '{chain_from}'"
             logger.warning(
-                f"Failed to remove files for assembly '{assembly_name}'. "
+                f"Failed to remove {what} of assembly '{assembly.name}'. "
                 "Check the file system!",
                 exc_info=True,
             )
 
-    def _get_seqids(self, taxa_id: int) -> list[str]:
-        return [d["chrom"] for d in self.get_chroms(taxa_id)]
+    def _get_seqids(self, assembly: Assembly) -> list[str]:
+        return [d["chrom"] for d in self.get_chroms(assembly)]
 
     def _get_organism(self, taxa_id: int) -> str:
         return self._session.execute(
@@ -531,7 +459,7 @@ class AssemblyService:
             gene_build,
         )
         with self._file_service.create_assembly_file(
-            assembly.taxa_id, AssemblyFileType.CHROM
+            assembly.taxa_id, AssemblyFileType.CHROM, assembly_name=assembly.name
         ) as fh:
             for chrom in sorted(chroms):
                 fh.write(f"{chrom}\t{top_level[chrom]}\n")
@@ -540,9 +468,11 @@ class AssemblyService:
 
     def _handle_dna_sequences(self, assembly: Assembly, release: int):
         organism = self._get_organism(assembly.taxa_id)
-        for chrom in self._get_seqids(assembly.taxa_id):
+        for chrom in self._get_seqids(assembly):
             self._download_dna_sequence(assembly, organism, chrom, release)
-            self._file_service.index_dna_sequence_file(assembly.taxa_id, chrom)
+            self._file_service.index_dna_sequence_file(
+                assembly.taxa_id, chrom, assembly_name=assembly.name
+            )
 
     def _download_dna_sequence(
         self, assembly: Assembly, organism: str, chrom: str, release: int
@@ -554,7 +484,7 @@ class AssemblyService:
         for idx, url in enumerate(urls):
             try:
                 with self._file_service.create_dna_sequence_file(
-                    assembly.taxa_id, chrom
+                    assembly.taxa_id, chrom, assembly_name=assembly.name
                 ) as fh:
                     self._web_service.stream_request_to_file(url, fh)
                 return
@@ -563,21 +493,20 @@ class AssemblyService:
                 if is_last or not is_not_found(exc):
                     raise
 
-    def _read_manifest(self, taxa_id: int) -> dict:
+    def _read_manifest(self, assembly: Assembly) -> dict:
         try:
-            with self._open_assembly_file(
-                taxa_id,
-                AssemblyFileType.MANIFEST,
+            with self._file_service.open_assembly_file(
+                assembly.taxa_id, AssemblyFileType.MANIFEST, assembly.name
             ) as fh:
                 return json.load(fh)
         except FileNotFoundError as exc:
             raise AssemblyManifestNotFoundError(
-                f"No manifest for organism '{taxa_id}'"
+                f"No manifest for assembly '{assembly.name}'"
             ) from exc
 
     def _write_manifest(
         self,
-        taxa_id: int,
+        assembly: Assembly,
         assembly_info: dict,
         release: int,
         archive: str,
@@ -585,43 +514,27 @@ class AssemblyService:
     ) -> None:
         manifest = build_manifest(
             assembly_info=assembly_info,
-            provider=AnnotationSource.ENSEMBL.value,
+            provider=self._ensembl_client.PROVIDER,
             release=release,
             archive=archive,
             data_release_response=data_release_response,
         )
         with self._file_service.create_assembly_file(
-            taxa_id, AssemblyFileType.MANIFEST
+            assembly.taxa_id, AssemblyFileType.MANIFEST, assembly_name=assembly.name
         ) as fh:
             json.dump(manifest, fh, indent="\t")
 
-    def _get_installed_source(self, taxa_id: int) -> dict | None:
+    def _get_installed_source(self, assembly: Assembly) -> dict | None:
         try:
-            manifest = self._read_manifest(taxa_id)
+            manifest = self._read_manifest(assembly)
         # not installed or not migrated
-        except (AssemblyNotFoundError, AssemblyManifestNotFoundError):
+        except AssemblyManifestNotFoundError:
             return None
         return {
             "provider": get_provider(manifest),
             "release": get_release(manifest),
             "archive": get_archive(manifest),
         }
-
-    def _get_installed_release(self, taxa_id: int) -> int:
-        return get_release(self._read_manifest(taxa_id))
-
-    def _open_assembly_file(
-        self,
-        taxa_id: int,
-        file_type: AssemblyFileType,
-    ) -> TextIO:
-        # handle FileService NoResultFound
-        try:
-            return self._file_service.open_assembly_file(taxa_id, file_type)
-        except NoResultFound as exc:
-            raise AssemblyNotFoundError(
-                f"No current assembly for taxon '{taxa_id}'."
-            ) from exc
 
 
 @cache

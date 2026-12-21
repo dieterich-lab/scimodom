@@ -35,13 +35,18 @@ const options = ref<CascadeItem<Technology>[]>([])
 const realDisabled = computed(() => props.disabled || !options.value?.length)
 
 watch(
-  () => [props.modificationIds, props.organismId, props.selections],
+  () => [props.modificationIds, props.organismId, props.assemblyId, props.selections],
   () => {
-    const { modificationIds, organismId } = props
+    const { modificationIds, organismId, assemblyId } = props
     if (modificationIds && organismId) {
       resolveSelections(props.selections).then((available) => {
         options.value = getOptionsForPrimvueCascadeSelect(
-          getTechnologiesByModificationIdsAndOrganismId(available, modificationIds, organismId),
+          getTechnologiesByModificationIdsAndOrganismId(
+            available,
+            modificationIds,
+            organismId,
+            assemblyId
+          ),
           ['meth', 'tech']
         )
       })

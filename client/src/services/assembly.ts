@@ -1,31 +1,9 @@
-import { type DialogStateStore } from '@/stores/DialogState'
-import { handleRequestWithErrorReporting, HTTP } from '@/services/API'
-
-interface AssemblySource {
-  provider: string
-  release: number
-  archive: string | null
-}
-
-interface Assembly {
+// an assembly as referred to by other resources, e.g. the assembly
+// the records of a selection are on. The assemblies available for new
+// data are those with a current annotation, cf. getAnnotations
+interface AssemblyRef {
   id: number
   name: string
-  alt_name: string | null
-  taxa_id: number
-  taxa_name: string
-  current: boolean
-  source: AssemblySource | null
 }
 
-async function getAssembliesByTaxaId(
-  taxaId: number,
-  dialogState: DialogStateStore
-): Promise<Assembly[]> {
-  return await handleRequestWithErrorReporting(
-    HTTP.get<Assembly[]>('/catalogs/assemblies', { params: { taxaId } }),
-    `Failed to load Assembly: ${taxaId}`,
-    dialogState
-  )
-}
-
-export { type Assembly, type AssemblySource, getAssembliesByTaxaId }
+export { type AssemblyRef }

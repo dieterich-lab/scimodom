@@ -58,18 +58,6 @@ class EnsemblAnnotationService(GenericAnnotationService):
         super().__init__(**kwargs)
         self._ensembl_client = ensembl_client
 
-    def get_current(self, taxa_id: int) -> Annotation:
-        """Retrieve the current annotation.
-
-        :param taxa_id: NCBI taxon
-        :raise: AnnotationNotFoundError
-        :return: Annotation instance
-        """
-        return self.get_current_by_taxa_and_source(
-            taxa_id,
-            self.ANNOTATION_SOURCE,
-        )
-
     def get_intergenic_id(self, annotation: Annotation) -> str:
         """Retrieve the identifier of the intergenic sentinel of an
         annotation, as stored in GenomicAnnotation.
@@ -103,6 +91,7 @@ class EnsemblAnnotationService(GenericAnnotationService):
     def get_annotations(
         self,
         taxa_id: int | None = None,
+        assembly_id: int | None = None,
     ) -> list[dict[str, Any]]:
         """Get the current Ensembl annotations.
 
@@ -111,24 +100,21 @@ class EnsemblAnnotationService(GenericAnnotationService):
         is browsed at the release it was annotated with.
 
         :param taxa_id: NCBI taxon or None
+        :param assembly_id: Assembly ID or None
         :return: JSON array with extended annotations
         """
-        annotations = super().get_annotations(taxa_id)
+        annotations = super().get_annotations(taxa_id, assembly_id)
         for annotation in annotations:
             annotation["browse_url"] = self._ensembl_client.get_browse_url(
                 annotation["archive"], annotation["taxa_name"]
             )
         return annotations
 
-    def create_current_annotation(self, taxa_id: int, **kwargs) -> None:
-        """Create the current Ensembl annotation of a taxon.
+    def _create_records(self, annotation: Annotation, **kwargs: Any) -> None:
+        """Download the GTF of an annotation and add its genes.
 
-        :param taxa_id: NCBI taxon
+        :param annotation: Annotation instance
         """
-        annotation = self.get_current(taxa_id)
-        if self._has_records(annotation):
-            return
-
         assembly = annotation.inst_assembly
         release_path = self.get_release_path(annotation)
         annotation_file, urls = self._get_annotation_paths(
@@ -155,8 +141,9 @@ class EnsemblAnnotationService(GenericAnnotationService):
             )
         except FileExistsError as exc:
             exc.add_note(
-                f"Orphaned files detected: annotation '{annotation.id}' for "
-                f"taxon '{taxa_id}' has files on the system but no database records"
+                f"Orphaned files detected: {annotation.source} "
+                f"{annotation.release} for '{assembly.name}' has files on "
+                "the system but no database records"
             )
             raise
 
@@ -176,23 +163,21 @@ class EnsemblAnnotationService(GenericAnnotationService):
                 {k: list(v.keys()) for k, v in self.FEATURES.items()},
             )
             self._update_database(annotation.id, annotation_file)
-            self._session.commit()
         except Exception:
-            self._session.rollback()
-            shutil.rmtree(release_path)
+            shutil.rmtree(release_path, ignore_errors=True)
             raise
 
     def _annotate_data_in_database(
         self,
-        taxa_id: int,
+        assembly_id: int,
         dataset_id: str,
     ) -> None:
         """Add entries to DataAnnotation for a given dataset.
 
-        :param taxa_id: NCBI taxon
+        :param assembly_id: Assembly of the dataset
         :param dataset_id: Dataset identifier
         """
-        annotation = self.get_current(taxa_id)
+        annotation = self.get_current(assembly_id)
         release_path = self.get_release_path(annotation)
 
         logger.debug(f"Annotating records for EUFID {dataset_id}...")

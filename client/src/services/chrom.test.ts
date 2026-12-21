@@ -1,5 +1,5 @@
 import { test, expect, vi, beforeEach } from 'vitest'
-import { type Chrom, getChromsByTaxaId } from '@/services/chrom'
+import { getChroms } from '@/services/chrom'
 import { handleRequestWithErrorReporting, HTTP } from '@/services/API'
 import { type DialogStateStore } from '@/stores/DialogState'
 import { type AxiosResponse } from 'axios'
@@ -18,24 +18,26 @@ beforeEach(() => {
   mockedHandle.mockReset()
 })
 
-test('getChromsByTaxaId calls /catalogs/chromosomes and returns the array', async () => {
+test('getChroms calls /catalogs/chromosomes and returns the array', async () => {
   const expected = [{ chrom: 1, size: 1 }]
   mockedHandle.mockResolvedValueOnce(expected)
 
-  const result = await getChromsByTaxaId(123, dialogState)
+  const result = await getChroms('GRCh38', dialogState)
 
-  expect(mockedGet).toHaveBeenCalledWith('/catalogs/chromosomes', { params: { taxaId: 123 } })
+  expect(mockedGet).toHaveBeenCalledWith('/catalogs/chromosomes', {
+    params: { assembly: 'GRCh38' }
+  })
   expect(mockedHandle).toHaveBeenCalledWith(
     expect.anything(),
-    'Failed to load Chrom: 123',
+    'Failed to load Chrom: GRCh38',
     dialogState
   )
   expect(result).toEqual(expected)
 })
 
-test('getChromsByTaxaId does not swallow failures', async () => {
+test('getChroms does not swallow failures', async () => {
   const error = new Error()
   mockedHandle.mockRejectedValueOnce(error)
 
-  await expect(getChromsByTaxaId(123, dialogState)).rejects.toBe(error)
+  await expect(getChroms('GRCh38', dialogState)).rejects.toBe(error)
 })

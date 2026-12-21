@@ -6,7 +6,6 @@ from scimodom.database.models import (
     Taxonomy,
     Taxa,
     Assembly,
-    AssemblyVersion,
     Annotation,
     AnnotationRelease,
     CurrentAnnotation,
@@ -76,20 +75,10 @@ def setup(Session):
         ),
     ]
     add.extend(taxa)
-    assembly_version = [
-        AssemblyVersion(version_num="GcatSmFcytpU"),
-    ]
-    add.extend(assembly_version)
     assembly = [
-        Assembly(
-            id=1, name="GRCh38", alt_name="hg38", taxa_id=9606, version="GcatSmFcytpU"
-        ),
-        Assembly(
-            id=2, name="GRCm38", alt_name="mm10", taxa_id=10090, version="GcatSmFcytpU"
-        ),
-        Assembly(
-            id=3, name="GRCh37", alt_name="hg19", taxa_id=9606, version="J9dit7Tfc6Sb"
-        ),
+        Assembly(id=1, name="GRCh38", alt_name="hg38", taxa_id=9606),
+        Assembly(id=2, name="GRCm38", alt_name="mm10", taxa_id=10090),
+        Assembly(id=3, name="GRCh37", alt_name="hg19", taxa_id=9606),
     ]
     add.extend(assembly)
     annotation_release = [

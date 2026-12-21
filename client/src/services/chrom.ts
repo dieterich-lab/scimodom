@@ -6,12 +6,12 @@ interface Chrom {
   size: number
 }
 
-async function getChromsByTaxaId(taxaId: number, dialogState: DialogStateStore): Promise<Chrom[]> {
+async function getChroms(assemblyName: string, dialogState: DialogStateStore): Promise<Chrom[]> {
   return await handleRequestWithErrorReporting(
-    HTTP.get<Chrom[]>('/catalogs/chromosomes', { params: { taxaId } }),
-    `Failed to load Chrom: ${taxaId}`,
+    HTTP.get<Chrom[]>('/catalogs/chromosomes', { params: { assembly: assemblyName } }),
+    `Failed to load Chrom: ${assemblyName}`,
     dialogState
   )
 }
 
-export { type Chrom, getChromsByTaxaId }
+export { type Chrom, getChroms }

@@ -10,8 +10,11 @@ from sqlalchemy.orm import Session
 from scimodom.database.database import get_session
 from scimodom.database.models import (
     Annotation,
+    AnnotationRelease,
+    Assembly,
     Modification,
     RNAType,
+    Selection,
 )
 from scimodom.services.annotation.ensembl import (
     EnsemblAnnotationService,
@@ -19,6 +22,7 @@ from scimodom.services.annotation.ensembl import (
 )
 from scimodom.services.annotation.generic import (
     AnnotationNotFoundError,
+    CurrentAnnotationExistsError,
     GenericAnnotationService,
     UnknownGeneIdError,
 )
@@ -30,12 +34,18 @@ from scimodom.services.external import get_external_service
 from scimodom.services.file import get_file_service
 from scimodom.services.gene import get_gene_service
 from scimodom.services.web import get_web_service
-from scimodom.utils.specs.enums import AnnotationSource
+from scimodom.utils.specs.enums import AnnotationSource, AnnotationState
 
 logger = logging.getLogger(__name__)
 
 
-__all__ = ["AnnotationNotFoundError", "IntergenicIdError", "UnknownGeneIdError"]
+__all__ = [
+    "AnnotationNotFoundError",
+    "CurrentAnnotationExistsError",
+    "IntergenicIdError",
+    "UnknownGeneIdError",
+]
+
 
 # TODO MS14
 # defined independently from scalars(select(RNAType)).all()
@@ -209,67 +219,122 @@ class AnnotationService:
         return self._services_by_annotation_source[annotation_source].FEATURES
 
     def get_current(
-        self, annotation_source: AnnotationSource, taxa_id: int
+        self, annotation_source: AnnotationSource, assembly_id: int
     ) -> Annotation:
-        """Retrieve the current annotation for source.
+        """Retrieve the current annotation of an assembly for source.
 
         :param annotation_source: Annotation source
-        :param taxa_id: NCBI taxon
+        :param assembly_id: Assembly ID
         :raise: AnnotationNotFoundError
-        :return: Annotation (by source) for the given taxa_id
+        :return: Annotation (by source) of the assembly
         """
         return self._services_by_annotation_source[annotation_source].get_current(
-            taxa_id
+            assembly_id
         )
 
-    def create_current_annotation(
-        self, annotation_source: AnnotationSource, taxa_id: int, **kwargs
-    ) -> Annotation:
-        """Create the current annotation of a taxon.
-
-        This functions sets up the annotation that is current in the database,
-        on the assembly that annotation references. It cannot be used to
-        install an arbitrary release.
+    def get_release(
+        self, annotation_source: AnnotationSource, release: str
+    ) -> AnnotationRelease | None:
+        """Retrieve a recorded release of a source.
 
         :param annotation_source: Annotation source
-        :param taxa_id: NCBI taxon
-        :return: Annotation (by source) for the given taxa_id
+        :param release: Release
+        :return: Annotation release, or None if not recorded
         """
-        return self._services_by_annotation_source[
-            annotation_source
-        ].create_current_annotation(taxa_id, **kwargs)
+        return self._session.get(AnnotationRelease, (annotation_source.value, release))
+
+    def add(
+        self,
+        annotation_source: AnnotationSource,
+        assembly: Assembly,
+        release: str,
+        archive: str | None = None,
+        **kwargs,
+    ) -> Annotation:
+        """Add the first annotation of a source to an assembly.
+
+        Cf. GenericAnnotationService.add: it becomes current, and the
+        assembly must have no current annotation of this source.
+
+        :param annotation_source: Annotation source
+        :param assembly: Assembly
+        :param release: Release
+        :param archive: Archive the release is served from
+        :return: Annotation
+        """
+        return self._services_by_annotation_source[annotation_source].add(
+            assembly, release, archive, **kwargs
+        )
 
     def annotate_data(
         self,
-        taxa_id: int,
+        assembly_id: int,
         annotation_source: AnnotationSource,
         dataset_id: str,
         selection_ids: list[int],
     ):
         self._services_by_annotation_source[annotation_source].annotate_data(
-            taxa_id, dataset_id, selection_ids
+            assembly_id, dataset_id, selection_ids
         )
 
     def get_annotations(
         self,
         taxa_id: int | None = None,
+        assembly_id: int | None = None,
+        annotation_source: AnnotationSource | None = None,
+        state: AnnotationState | None = None,
     ) -> list[dict[str, Any]]:
-        """Get the current annotations of every source.
+        """Get the current annotations.
 
         Each source answers for itself, cf.
         GenericAnnotationService.get_annotations, so that what is
-        source-specific stays with the source. The order is imposed
-        here, as it is across sources.
+        source-specific stays with the source. The state and the
+        order are imposed here, as they are across sources.
+
+        An assembly takes records of an RNA type once it has a current
+        annotation for its source: the current annotations of a source
+        are the assemblies available for that RNA type.
 
         :param taxa_id: Taxonomy ID, or None for every organism
-        :return: Annotations
+        :param assembly_id: Assembly ID, or None for every assembly
+        :param annotation_source: Source, or None for every source
+        :param state: State, or None for every state
+        :return: Annotations, each with its state
         """
-        annotations = [
-            annotation
-            for service in self._services_by_annotation_source.values()
-            for annotation in service.get_annotations(taxa_id)
-        ]
-        return sorted(annotations, key=lambda x: (x["taxa_id"], x["source"]))
+        services = (
+            self._services_by_annotation_source.values()
+            if annotation_source is None
+            else [self._services_by_annotation_source[annotation_source]]
+        )
+        live = self._get_live_assembly_sources()
+        annotations = []
+        for service in services:
+            for annotation in service.get_annotations(taxa_id, assembly_id):
+                is_live = (annotation["assembly_id"], annotation["source"]) in live
+                annotation_state = (
+                    AnnotationState.LIVE if is_live else AnnotationState.READY
+                )
+                if state is None or state == annotation_state:
+                    annotations.append({**annotation, "state": annotation_state.value})
+        return sorted(
+            annotations,
+            key=lambda x: (x["taxa_id"], x["assembly_name"], x["source"]),
+        )
+
+    def _get_live_assembly_sources(self) -> set[tuple[int, str]]:
+        # (assembly, source) of the selections, i.e. of the data (a
+        # selection is created with its first dataset, and removed with
+        # its last), the source following from the RNA type
+        rows = self._session.execute(
+            select(Selection.assembly_id, Modification.rna)
+            .distinct()
+            .join(Modification, Modification.id == Selection.modification_id)
+        )
+        return {
+            (assembly_id, RNA_TYPE_TO_ANNOTATION_SOURCE_MAP[rna].value)
+            for assembly_id, rna in rows
+            if rna in RNA_TYPE_TO_ANNOTATION_SOURCE_MAP
+        }
 
     def get_features_by_rna_type(self, rna_type: str) -> list[str]:
         annotation_source = self.get_annotation_source(rna_type)

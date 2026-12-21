@@ -11,10 +11,11 @@ from scimodom.api.helpers import (
     get_optional_valid_tmp_file_id,
     get_valid_file_name,
     get_optional_bool,
-    get_valid_taxa_id,
     get_response_from_pydantic_object,
 )
+from scimodom.database.models import Assembly
 from scimodom.services.assembly import LiftOverError
+from scimodom.services.dataset import get_dataset_service
 from scimodom.services.bedtools import get_bedtools_service, BedToolsService
 from scimodom.services.data import get_data_service
 from scimodom.services.file import get_file_service
@@ -80,7 +81,7 @@ def intersect():
     intersected records.
     :statuscode 200: OK
     :statuscode 400: Bad request - malformed or missing parameters,
-    invalid identifiers, too many dataset
+    invalid identifiers, too many dataset, or datasets on different assemblies
     :statuscode 404: Not Found - dataset, file, or taxon
     :statuscode 422: Unprocessable Content - data validation
     :statuscode 500: Internal Server Error (or failed liftover)
@@ -109,7 +110,7 @@ def closest():
     intersected records.
     :statuscode 200: OK
     :statuscode 400: Bad request - malformed or missing parameters,
-    invalid identifiers, too many dataset
+    invalid identifiers, too many dataset, or datasets on different assemblies
     :statuscode 404: Not Found - dataset, file, or taxon
     :statuscode 422: Unprocessable Content - data validation
     :statuscode 500: Internal Server Error (or failed liftover)
@@ -138,7 +139,7 @@ def subtract():
     intersected records.
     :statuscode 200: OK
     :statuscode 400: Bad request - malformed or missing parameters,
-    invalid identifiers, too many dataset
+    invalid identifiers, too many dataset, or datasets on different assemblies
     :statuscode 404: Not Found - dataset, file, or taxon
     :statuscode 422: Unprocessable Content - data validation
     :statuscode 500: Internal Server Error (or failed liftover)
@@ -176,17 +177,6 @@ class _CompareContext:
         self._is_strand = True if is_strand is None else is_strand
         is_euf = get_optional_bool("euf")
         self._is_euf = False if is_euf is None else is_euf
-        self._taxa_id: int | None = None
-        if self._is_euf:
-            try:
-                self._taxa_id = get_valid_taxa_id()
-            except ClientResponseException as exc:
-                response, status_code = exc.response_tuple
-                raise ClientResponseException(
-                    status_code,
-                    response["message"],
-                    "Request needs a valid 'taxaId' when 'euf=true'",
-                ) from exc
         self._tmp_file_handle: TextIO | None = None
 
         if len(self._reference_ids) == 0:
@@ -201,8 +191,44 @@ class _CompareContext:
             raise ClientResponseException(
                 400, "Too many parameters: use 'upload' xor 'comparison'"
             )
+        # records are compared on the assembly of the reference datasets;
+        # an uploaded bedRMod file is lifted over to it, if needed
+        self._dataset_service = get_dataset_service()
+        self._reference_assembly = self._get_reference_assembly()
+        self._validate_comparison_assembly()
         self._data_service = get_data_service()
         self._validator_service = get_validator_service()
+
+    def _get_reference_assembly(self) -> Assembly:
+        assemblies = {
+            self._dataset_service.get_by_id(d).inst_assembly
+            for d in self._reference_ids
+        }
+        if len(assemblies) > 1:
+            names = ", ".join(sorted(a.name for a in assemblies))
+            raise ClientResponseException(
+                400,
+                f"Reference datasets are on different assemblies: {names}",
+                "Select reference datasets on the same assembly.",
+            )
+        (assembly,) = assemblies
+        return assembly
+
+    def _validate_comparison_assembly(self) -> None:
+        assembly = self._reference_assembly
+        mismatched = sorted(
+            d
+            for d in self._comparison_ids
+            if self._dataset_service.get_by_id(d).assembly_id != assembly.id
+        )
+        if mismatched:
+            raise ClientResponseException(
+                400,
+                f"Comparison datasets '{', '.join(mismatched)}' are not "
+                f"on assembly '{assembly.name}'",
+                f"Select comparison datasets on {assembly.name}, "
+                "the assembly of the reference datasets.",
+            )
 
     def __enter__(self) -> Ctx:
         if self._upload_id is None:
@@ -296,7 +322,7 @@ class _CompareContext:
                     stream=self._tmp_file_handle, source=self._upload_name
                 )
                 self._validator_service.create_read_only_import_context(
-                    euf_importer, self._taxa_id
+                    euf_importer, self._reference_assembly
                 )
                 context = self._validator_service.get_read_only_context()
                 if context.is_liftover:
@@ -322,7 +348,7 @@ class _CompareContext:
                     422,
                     str(exc),
                     f"The request form must agree with the file header:\n{exc}\n"
-                    "Select reference dataset for the correct organism.",
+                    "Select reference datasets for the correct organism.",
                 ) from exc
             except DatasetImportError as exc:
                 raise ClientResponseException(

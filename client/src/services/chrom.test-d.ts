@@ -1,4 +1,4 @@
 import { expectTypeOf } from 'vitest'
-import { type Chrom, getChromsByTaxaId } from '@/services/chrom'
+import { type Chrom, getChroms } from '@/services/chrom'
 
-expectTypeOf(getChromsByTaxaId).returns.resolves.toEqualTypeOf<Chrom[]>()
+expectTypeOf(getChroms).returns.resolves.toEqualTypeOf<Chrom[]>()

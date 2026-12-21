@@ -260,7 +260,9 @@ def _get_modification_service(Session, tmp_path):
 
 def _get_selection_service(Session, tmp_path):
     return SelectionService(
-        session=Session(), gene_service=_get_gene_service(Session, tmp_path)
+        session=Session(),
+        gene_service=_get_gene_service(Session, tmp_path),
+        assembly_service=_get_assembly_service(Session, tmp_path),
     )
 
 
@@ -431,7 +433,7 @@ def test_add_dataset_selection_not_in_project(
     result = test_runner.invoke(args=_add_args(datafiles, smid, *extra))
     assert result.exit_code == 1
     assert (
-        f"Selection with m5C, m6A, Cell type 1, and Technology 1 (9606) is not available for project '{smid}'"
+        f"Selection with m5C, m6A, Cell type 1, and Technology 1 (9606, GRCh38) is not available for project '{smid}'"
         in caplog.text
     )
     with Session() as session:

@@ -42,7 +42,8 @@ function makeSearchParameters(overrides: Partial<SearchParameters> = {}): Search
       taxa_name: 'name',
       taxa_short_name: 'sname',
       domain: 'domain',
-      kingdom: 'kingdom'
+      kingdom: 'kingdom',
+      assembly: { id: 1, name: 'GRCh38' }
     },
     searchBy: 'Modification',
     ...overrides
@@ -113,7 +114,8 @@ test('getModifications maps SearchParameters into the request', async () => {
       taxa_name: 'name',
       taxa_short_name: 'sname',
       domain: 'domain',
-      kingdom: 'kingdom'
+      kingdom: 'kingdom',
+      assembly: { id: 1, name: 'GRCh38' }
     },
     technologies: [
       { technology_id: 1, cls: 'c', meth: 'm', tech: 't1' },
@@ -129,7 +131,7 @@ test('getModifications maps SearchParameters into the request', async () => {
       organism: 1,
       technology: [1, 2],
       rnaType: 'WTS',
-      taxaId: 123,
+      assembly: 'GRCh38',
       geneName: 'abc',
       biotypes: ['b1', 'b2'],
       features: ['f1'],
@@ -218,6 +220,7 @@ function makeModification(overrides: Partial<Modification> = {}): Modification {
     reference_id: 1,
     tech: 'tech',
     taxa_id: 9606,
+    assembly_name: 'GRCh37',
     cto: 'cell-type',
     ...overrides
   }
@@ -234,7 +237,7 @@ test("getTargetSites calls '/modifications/sites/targets' and returns records", 
     '/modifications/sites/targets',
     {
       params: {
-        taxaId: modification.taxa_id,
+        assembly: 'GRCh37',
         chrom: '1',
         chromStart: 1,
         chromEnd: 2,
@@ -269,7 +272,7 @@ test("getGenomicContext calls '/modifications/sites/context' and returns a strin
     '/modifications/sites/context',
     {
       params: {
-        taxaId: modification.taxa_id,
+        assembly: 'GRCh37',
         chrom: '1',
         chromStart: 1,
         chromEnd: 2,
@@ -321,7 +324,7 @@ test("getSiteWiseInfo calls '/modification/sites' and returns records", async ()
     '/modifications/sites',
     {
       params: {
-        taxaId: modification.taxa_id,
+        assembly: 'GRCh37',
         chrom: '1',
         chromStart: 1,
         chromEnd: 2,

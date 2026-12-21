@@ -4,13 +4,15 @@ from sqlalchemy.exc import NoResultFound
 from scimodom.api.helpers import (
     ClientResponseException,
     create_error_response,
-    get_optional_bool,
+    get_optional_valid_annotation_state,
+    get_optional_valid_assembly,
+    get_optional_valid_rna_type,
     get_optional_valid_taxa_id,
     get_required_list,
-    get_valid_taxa_id,
+    get_valid_assembly,
     parse_valid_rna_type,
 )
-from scimodom.services.annotation import get_annotation_service
+from scimodom.services.annotation import AnnotationService, get_annotation_service
 from scimodom.services.assembly import (
     AssemblyNotFoundError,
     get_assembly_service,
@@ -86,75 +88,72 @@ def get_taxa():
 
 @catalog_api.get("/chromosomes")
 def get_chroms():
-    """Get chromosomes and their size for a given taxon.
+    """Get chromosomes and their size for an assembly.
 
-    Chromosomes only exist for the current assembly of
-    a given taxon.
-
-    :query taxaId: NCBI taxon (required)
-    :return: JSON array with chromosomes and their size for the
-    current assembly of the given taxon
+    :query assembly: Assembly name (required)
+    :return: JSON array with chromosomes and their size
     :statuscode 200: OK
-    :statuscode 400: Bad Request - missing or invalid Taxa ID
-    :statuscode 404: Not Found - Taxa ID or chromosome-related data
+    :statuscode 400: Bad Request - missing assembly
+    :statuscode 404: Not Found - assembly, chromosome-related data
     :statuscode 500: Internal Server Error
     """
     try:
-        taxa_id = get_valid_taxa_id()
-        return get_assembly_service().get_chroms(taxa_id)
+        assembly = get_valid_assembly()
+        return get_assembly_service().get_chroms(assembly)
     except ClientResponseException as exc:
         return exc.response_tuple
     except AssemblyNotFoundError:
         return create_error_response(
             404,
-            f"No chrom data for taxaId '{taxa_id}' (1)",
+            f"No chrom data for assembly '{assembly.name}'",
         )
-    except FileNotFoundError:
-        return create_error_response(
-            404,
-            f"No chrom data for taxaId '{taxa_id}' (2)",
-        )
-
-
-@catalog_api.get("/assemblies")
-def get_assemblies():
-    """Get installed assemblies.
-
-    :query taxaId: Optional NCBI taxon to restrict the result to
-    :query current: Optional, true for the current assemblies only,
-    false for the others only. Omit for all of them
-    :return: JSON array with assemblies
-    :statuscode 200: OK
-    :statuscode 400: Bad Request - invalid Taxa ID (cannot be
-    coerced to int) or invalid value for current
-    :statuscode 404: Not Found - Taxa ID
-    :statuscode 500: Internal Server Error
-    """
-    try:
-        taxa_id = get_optional_valid_taxa_id()
-        current = get_optional_bool("current")
-        return get_assembly_service().get_assemblies(taxa_id, current)
-    except ClientResponseException as exc:
-        return exc.response_tuple
 
 
 @catalog_api.get("/annotations")
 def get_annotations():
     """Get current annotations.
 
+    An assembly takes records of an RNA type once it has a current
+    annotation for its source: with rnaType, the result lists the
+    assemblies available for that RNA type (one annotation each).
+
     :query taxaId: Optional NCBI taxon to restrict the result to
+    :query assembly: Optional assembly name to restrict the result to
+    :query rnaType: Optional RNA type, to restrict the result to the
+    source of its annotations
+    :query state: Optional, live (annotations of datasets) or ready
+    (no dataset yet); both if not given
     :return: JSON array with the current annotations
     :statuscode 200: OK
     :statuscode 400: Bad Request - invalid Taxa ID (cannot be
-    coerced to int)
-    :statuscode 404: Not Found - Taxa ID
+    coerced to int), RNA type, or state
+    :statuscode 404: Not Found - Taxa ID, assembly, or RNA type
     :statuscode 500: Internal Server Error
+    :statuscode 501: Not Implemented - RNA type annotation
     """
     try:
         taxa_id = get_optional_valid_taxa_id()
-        return get_annotation_service().get_annotations(taxa_id)
+        assembly = get_optional_valid_assembly()
+        rna_type = get_optional_valid_rna_type()
+        state = get_optional_valid_annotation_state()
+        annotation_source = (
+            None
+            if rna_type is None
+            else AnnotationService.get_annotation_source(rna_type)
+        )
+        return get_annotation_service().get_annotations(
+            taxa_id,
+            None if assembly is None else assembly.id,
+            annotation_source,
+            state,
+        )
     except ClientResponseException as exc:
         return exc.response_tuple
+    except NotImplementedError:
+        return create_error_response(
+            501,
+            f"rnaType '{rna_type}' not implemented",
+        )
 
 
 @catalog_api.get("/modomics")
@@ -183,11 +182,11 @@ def get_methods():
 
 @catalog_api.get("/selections")
 def get_selections():
-    """Get selections (modification, organism, technology).
+    """Get selections (modification, organism, technology, assembly).
 
     :return: JSON array with detailed information for
-    all combinations of modifications, organisms, and
-    technology that are available in the database
+    all combinations of modifications, organisms,
+    technology, and assembly that are available in the database
     :statuscode 200: OK
     :statuscode 500: Internal Server Error
     """

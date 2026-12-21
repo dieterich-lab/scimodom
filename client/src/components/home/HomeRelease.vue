@@ -7,21 +7,15 @@ import { useDialogState } from '@/stores/DialogState'
 import { getDatasetCount } from '@/services/dataset'
 import { getSitesCount } from '@/services/modification'
 import { type Annotation, annotationCache } from '@/services/annotation'
-import { taxaSelectionCache } from '@/services/selection'
 import { formatAssemblies, formatReleases } from '@/utils/annotation'
 
 const dialogState = useDialogState()
 const sites = ref()
 const datasets = ref()
+// the annotations of the datasets (live), cf. annotationCache
 const annotations = ref<readonly Annotation[]>([])
-const taxaIdsWithData = ref<ReadonlySet<number>>(new Set())
-
-// sentence is scoped by "selections"
-const contributing = computed(() =>
-  annotations.value.filter((x) => taxaIdsWithData.value.has(x.taxa_id))
-)
-const assemblies = computed(() => formatAssemblies(contributing.value))
-const releases = computed(() => formatReleases(contributing.value))
+const assemblies = computed(() => formatAssemblies(annotations.value))
+const releases = computed(() => formatReleases(annotations.value))
 
 onMounted(() => {
   Promise.all([getSitesCount(dialogState), getDatasetCount(dialogState)])
@@ -30,10 +24,10 @@ onMounted(() => {
       datasets.value = datasetCount.count
     })
     .catch((e) => trashRequestErrors(e))
-  Promise.all([annotationCache.getData(), taxaSelectionCache.getData()])
-    .then(([installed, withData]) => {
-      annotations.value = installed
-      taxaIdsWithData.value = new Set(withData.map((x) => x.taxa_id))
+  annotationCache
+    .getData()
+    .then((live) => {
+      annotations.value = live
     })
     .catch((e) => trashRequestErrors(e))
 })

@@ -250,6 +250,12 @@ def add_user(yes: bool, traceback: bool, username: str, smid: str):
     help="Cell, tissue or organ. Use quote",
 )
 @click.option(
+    "--assembly",
+    required=True,
+    type=click.STRING,
+    help="Assembly name of the taxon, with a current annotation for the RNA type",
+)
+@click.option(
     "--method",
     required=True,
     type=click.STRING,
@@ -269,17 +275,19 @@ def add_selection(
     modification: str,
     taxid: int,
     cto: str,
+    assembly: str,
     method: str,
     technology: str,
     smid: str,
 ):
     """Add a selection to the project SMID.
 
-    A selection is a combination of modification, organism, and
-    technology. Datasets can only be added to a project for the
-    selections of this project, i.e. those from its template and
-    those added with this command. If the selection exists,
-    nothing is done.
+    A selection is a combination of modification, organism,
+    technology, and assembly. Datasets can only be added to a project
+    for the selections of this project, i.e. those from its template
+    and those added with this command. The assembly must have a current
+    annotation for the RNA type (cf. flask assembly list). If the
+    selection exists, nothing is done.
     """
     selection_service = get_selection_service()
     utilities_service = get_utilities_service()
@@ -295,7 +303,7 @@ def add_selection(
         organism = ProjectOrganismDto(
             taxa_id=taxid,
             cto=cto,
-            assembly_name="assembly",  # required, but unused here
+            assembly_name=assembly,
         )
         metadata = ProjectMetaDataDto(
             rna=rna_type,
@@ -311,7 +319,7 @@ def add_selection(
         ) from exc
 
     click.secho(
-        f"Adding selection ({modification}, {cto}, {technology}) "
+        f"Adding selection ({modification}, {cto}, {technology}, {assembly}) "
         f"to project '{smid}'. If exists, nothing is done...",
         fg="yellow",
     )
