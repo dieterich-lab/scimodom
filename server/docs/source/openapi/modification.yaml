@@ -61,6 +61,7 @@ paths:
       summary: Get count of modification records
       parameters:
         - $ref: "#/components/parameters/taxaIdOptionalQueryParam"
+        - $ref: "#/components/parameters/assemblyOptionalQueryParam"
       responses:
         "200":
           description: OK
@@ -104,8 +105,13 @@ paths:
       tags:
         - Site
       summary: Get count of modification sites
+      description: >-
+        A site is given by assembly, coordinates, and strand, for each
+        modification: the same coordinates on two assemblies of a taxon
+        are two sites.
       parameters:
         - $ref: "#/components/parameters/taxaIdOptionalQueryParam"
+        - $ref: "#/components/parameters/assemblyOptionalQueryParam"
       responses:
         "200":
           description: OK
@@ -217,6 +223,15 @@ components:
       schema:
         type: integer
       description: NCBI taxon. Restricts the count to a taxon.
+    assemblyOptionalQueryParam:
+      in: query
+      name: assembly
+      required: false
+      schema:
+        type: string
+      description: >-
+        Assembly name (exact match). Restricts the count to an
+        assembly; with taxaId, an assembly of another taxon counts 0.
     modificationQueryParam:
       in: query
       name: modification

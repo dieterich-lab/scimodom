@@ -567,10 +567,8 @@ class Data(Base):
     __tablename__ = "data"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    dataset_id: Mapped[str] = mapped_column(
-        ForeignKey("dataset.id"),
-        index=True,
-    )
+    # indexed by uq_data_records and ix_data_dataset_coords
+    dataset_id: Mapped[str] = mapped_column(ForeignKey("dataset.id"))
     modification_id: Mapped[int] = mapped_column(
         ForeignKey("modification.id"), index=True
     )
@@ -599,7 +597,10 @@ class Data(Base):
             strand,
             name="uq_data_records",
         ),
+        # sites (record details)
         Index("idx_data_sort", "chrom", "start", "end"),
+        # search by gene or chromosome window, on the datasets of an assembly
+        Index("ix_data_dataset_coords", "dataset_id", "chrom", "start", "end"),
         CheckConstraint("start >= 0", name="start"),
         CheckConstraint("start < end", name="start_end"),
         CheckConstraint("thick_start >= 0", name="tstart"),

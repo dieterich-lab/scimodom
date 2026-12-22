@@ -112,5 +112,9 @@ def setup(Session):
     ]
     add.extend(method)
     session = Session()
-    session.add_all(add)
+    # in the order of the list: without relationships between the models,
+    # one flush does not order the inserts by foreign key (MariaDB checks)
+    for instance in add:
+        session.add(instance)
+        session.flush()
     session.commit()

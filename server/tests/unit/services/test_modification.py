@@ -360,6 +360,15 @@ def test_aggregates_counts(Session, dataset, tmp_path):
     assert service.get_modification_sites_count(9606) == 6
     assert service.get_modification_records_count(10090) == 0
     assert service.get_modification_sites_count(10090) == 0
+    assert service.get_modification_records_count(assembly_id=1) == 7
+    assert service.get_modification_sites_count(assembly_id=1) == 6
+    assert service.get_modification_records_count(9606, 1) == 7
+    assert service.get_modification_sites_count(9606, 1) == 6
+    # an assembly of another taxon
+    assert service.get_modification_records_count(10090, 1) == 0
+    assert service.get_modification_sites_count(10090, 1) == 0
+    assert service.get_modification_records_count(assembly_id=3) == 0
+    assert service.get_modification_sites_count(assembly_id=3) == 0
 
 
 def test_aggregates_sites_by_taxa(Session, dataset, tmp_path):
@@ -387,6 +396,22 @@ def test_aggregates_empty_database(Session, setup, tmp_path):
     service = _get_aggregates_service(Session, tmp_path)
     assert service.get_modification_records_count() == 0
     assert service.get_modification_sites_count() == 0
+
+
+@pytest.mark.parametrize("version", [None, 1])
+def test_aggregates_of_another_version(Session, dataset, tmp_path, version):
+    # e.g. written by an earlier release (no version, strata by taxon and
+    # modification only): it is not used, but generated again
+    service = _get_aggregates_service(Session, tmp_path)
+    content = {"generated_at": "2026-12-01T00:00:00+00:00", "strata": []}
+    if version is not None:
+        content["version"] = version
+    service._file_service.update_index_cache(
+        ModificationService.AGGREGATES_CACHE_NAME, [json.dumps(content)]
+    )
+    with pytest.raises(CacheNotAvailableException) as exc_info:
+        service.get_modification_records_count()
+    assert exc_info.value.cache == IndexCacheType.AGGREGATES
 
 
 @pytest.mark.parametrize("kind", ["records", "sites"])

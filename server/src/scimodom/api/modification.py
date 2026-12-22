@@ -19,6 +19,7 @@ from scimodom.api.helpers import (
     get_optional_non_negative_int,
     get_optional_positive_int,
     get_optional_str,
+    get_optional_valid_assembly,
     get_optional_valid_biotypes,
     get_optional_valid_coords,
     get_optional_valid_features,
@@ -113,7 +114,8 @@ def get_modification_records():
 def get_modification_records_count():
     """Get count of modifications (data records).
 
-    :param request: The request with (optional) taxaId.
+    :param request: The request with (optional) taxaId and assembly;
+    both restrict the count (an assembly of another taxon counts 0).
     :return: JSON object with number of records
     :statuscode 200: OK
     :statuscode 400: Bad request - invalid request, syntax
@@ -123,10 +125,13 @@ def get_modification_records_count():
     """
     try:
         taxa_id = get_optional_valid_taxa_id()
+        assembly = get_optional_valid_assembly()
     except ClientResponseException as exc:
         return exc.response_tuple
     try:
-        count = get_modification_service().get_modification_records_count(taxa_id)
+        count = get_modification_service().get_modification_records_count(
+            taxa_id, None if assembly is None else assembly.id
+        )
     except CacheNotAvailableException as exc:
         return create_cache_unavailable_response(exc)
     return {"count": count}
@@ -167,7 +172,8 @@ def get_modification_sites():
 def get_modification_sites_count():
     """Get count of modifications sites.
 
-    :param request: The request with (optional) taxaId.
+    :param request: The request with (optional) taxaId and assembly;
+    both restrict the count (an assembly of another taxon counts 0).
     :return: JSON object with number of sites
     :statuscode 200: OK
     :statuscode 400: Bad request - invalid request, syntax
@@ -177,10 +183,13 @@ def get_modification_sites_count():
     """
     try:
         taxa_id = get_optional_valid_taxa_id()
+        assembly = get_optional_valid_assembly()
     except ClientResponseException as exc:
         return exc.response_tuple
     try:
-        count = get_modification_service().get_modification_sites_count(taxa_id)
+        count = get_modification_service().get_modification_sites_count(
+            taxa_id, None if assembly is None else assembly.id
+        )
     except CacheNotAvailableException as exc:
         return create_cache_unavailable_response(exc)
     return {"count": count}

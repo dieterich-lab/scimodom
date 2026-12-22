@@ -4,6 +4,7 @@ import pytest
 from flask import Flask
 from flask_jwt_extended import JWTManager, create_access_token
 from scimodom.api.dataset import dataset_api
+from scimodom.database.models import Assembly
 from scimodom.services.exporter import Exporter, NoSuchDataset
 from scimodom.services.validator import (
     DatasetExistsError,
@@ -111,6 +112,14 @@ class ExporterMock(Exporter):
             raise NoSuchDataset(f"No {dataset_id}")
 
 
+class MockAssemblyService:
+    @staticmethod
+    def get_by_name(name: str) -> Assembly:
+        if name != "GRCh38":
+            raise NoResultFound
+        return Assembly(id=1, name="GRCh38", taxa_id=9606)
+
+
 # tests
 
 
@@ -123,6 +132,36 @@ def test_get_dataset_count(unauthenticated_client, mocker):
     )
     result = unauthenticated_client.get("/datasets/count")
     assert result.json["count"] == 1
+    mock_dataset_service.get_dataset_count.assert_called_once_with(
+        taxa_id=None, assembly_id=None
+    )
+
+
+def test_get_dataset_count_by_assembly(unauthenticated_client, mocker):
+    mock_dataset_service = mocker.Mock()
+    mock_dataset_service.get_dataset_count.return_value = 1
+    mocker.patch(
+        "scimodom.api.dataset.get_dataset_service",
+        return_value=mock_dataset_service,
+    )
+    mocker.patch(
+        "scimodom.api.helpers.validation.get_assembly_service",
+        return_value=MockAssemblyService(),
+    )
+    result = unauthenticated_client.get("/datasets/count?assembly=GRCh38")
+    assert result.json["count"] == 1
+    mock_dataset_service.get_dataset_count.assert_called_once_with(
+        taxa_id=None, assembly_id=1
+    )
+
+
+def test_get_dataset_count_unknown_assembly(unauthenticated_client, mocker):
+    mocker.patch(
+        "scimodom.api.helpers.validation.get_assembly_service",
+        return_value=MockAssemblyService(),
+    )
+    result = unauthenticated_client.get("/datasets/count?assembly=hg38")
+    assert result.status_code == 404
 
 
 def test_get_my_datasets(unauthenticated_client):

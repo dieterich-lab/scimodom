@@ -28,7 +28,11 @@ from scimodom.services.annotation import (
     AnnotationService,
     get_annotation_service,
 )
-from scimodom.services.file import FileService, get_file_service
+from scimodom.services.file import (
+    CacheNotAvailableException,
+    FileService,
+    get_file_service,
+)
 from scimodom.utils.specs.enums import AnnotationSource, IndexCacheType, Strand
 
 
@@ -75,6 +79,9 @@ class ModificationService:
     AGGREGATES_CACHE_NAME: ClassVar[
         str
     ] = f"{CACHE_PREFIX}_{IndexCacheType.AGGREGATES.value}.json"
+    # bumped when the content changes; a cache of another version is
+    # treated as not available, which triggers its update
+    AGGREGATES_CACHE_VERSION: ClassVar[int] = 2
 
     SORT_COLUMNS: ClassVar[dict[str, Any]] = {
         "chrom": Data.chrom,
@@ -188,6 +195,7 @@ class ModificationService:
     def get_modification_records_count(
         self,
         taxa_id: int | None = None,
+        assembly_id: int | None = None,
     ) -> int:
         """Get total count of data records.
 
@@ -195,9 +203,10 @@ class ModificationService:
         :meth:`do_aggregates_update`.
 
         :param taxa_id: Restricts the count to a taxon
+        :param assembly_id: Restricts the count to an assembly
         :return: The number of data records
         """
-        return self._get_aggregates_count("records", taxa_id)
+        return self._get_aggregates_count("records", taxa_id, assembly_id)
 
     def get_modification_site(
         self,
@@ -254,16 +263,25 @@ class ModificationService:
 
         return {"records": [row._asdict() for row in self._session.execute(query)]}
 
-    def get_modification_sites_count(self, taxa_id: int | None = None) -> int:
+    def get_modification_sites_count(
+        self,
+        taxa_id: int | None = None,
+        assembly_id: int | None = None,
+    ) -> int:
         """Get total count of modification sites.
+
+        A site is given by assembly, coordinates, and strand (see
+        :meth:`get_modification_site`), for each modification: the same
+        coordinates on two assemblies of a taxon are two sites.
 
         The count is read from the aggregates cache. See
         :meth:`do_aggregates_update`.
 
         :param taxa_id: Restricts the count to a taxon
+        :param assembly_id: Restricts the count to an assembly
         :return: The number of sites
         """
-        return self._get_aggregates_count("sites", taxa_id)
+        return self._get_aggregates_count("sites", taxa_id, assembly_id)
 
     def do_aggregates_update(self) -> None:
         """Update the aggregates.
@@ -561,6 +579,7 @@ class ModificationService:
     def _update_aggregates_cache(self) -> None:
         content = json.dumps(
             {
+                "version": self.AGGREGATES_CACHE_VERSION,
                 "generated_at": datetime.now(timezone.utc).isoformat(
                     timespec="seconds"
                 ),
@@ -573,7 +592,10 @@ class ModificationService:
         )
 
     def _get_aggregates_strata(self) -> list[dict[str, int]]:
+        # one stratum per taxon, assembly, and modification: sites are
+        # distinct within an assembly
         taxa_id = Organism.taxa_id.label("taxa_id")
+        assembly_id = Dataset.assembly_id.label("assembly_id")
         modification_id = Data.modification_id.label("modification_id")
 
         def select_from_data(*columns):
@@ -586,12 +608,13 @@ class ModificationService:
 
         records = self._session.execute(
             select_from_data(
-                taxa_id, modification_id, func.count().label("n")
-            ).group_by(taxa_id, modification_id)
+                taxa_id, assembly_id, modification_id, func.count().label("n")
+            ).group_by(taxa_id, assembly_id, modification_id)
         ).all()
         distinct_sites = (
             select_from_data(
                 taxa_id,
+                assembly_id,
                 modification_id,
                 Data.chrom,
                 Data.start,
@@ -604,18 +627,24 @@ class ModificationService:
         sites = self._session.execute(
             select(
                 distinct_sites.c.taxa_id,
+                distinct_sites.c.assembly_id,
                 distinct_sites.c.modification_id,
                 func.count().label("n"),
-            ).group_by(distinct_sites.c.taxa_id, distinct_sites.c.modification_id)
+            ).group_by(
+                distinct_sites.c.taxa_id,
+                distinct_sites.c.assembly_id,
+                distinct_sites.c.modification_id,
+            )
         ).all()
 
-        strata: dict[tuple[int, int], dict[str, int]] = {}
+        strata: dict[tuple[int, int, int], dict[str, int]] = {}
         for kind, rows in (("records", records), ("sites", sites)):
             for row in rows:
                 stratum = strata.setdefault(
-                    (row.taxa_id, row.modification_id),
+                    (row.taxa_id, row.assembly_id, row.modification_id),
                     {
                         "taxa_id": row.taxa_id,
+                        "assembly_id": row.assembly_id,
                         "modification_id": row.modification_id,
                         "records": 0,
                         "sites": 0,
@@ -625,16 +654,23 @@ class ModificationService:
         return [strata[key] for key in sorted(strata)]
 
     def _get_aggregates_count(
-        self, kind: Literal["records", "sites"], taxa_id: int | None
+        self,
+        kind: Literal["records", "sites"],
+        taxa_id: int | None,
+        assembly_id: int | None,
     ) -> int:
         with self._file_service.open_index_cache(
             IndexCacheType.AGGREGATES, self.AGGREGATES_CACHE_NAME
         ) as fh:
-            strata = json.load(fh)["strata"]
+            content = json.load(fh)
+        if content.get("version") != self.AGGREGATES_CACHE_VERSION:
+            # written by an earlier release
+            raise CacheNotAvailableException(IndexCacheType.AGGREGATES)
         return sum(
             stratum[kind]
-            for stratum in strata
-            if taxa_id is None or stratum["taxa_id"] == taxa_id
+            for stratum in content["strata"]
+            if (taxa_id is None or stratum["taxa_id"] == taxa_id)
+            and (assembly_id is None or stratum["assembly_id"] == assembly_id)
         )
 
 

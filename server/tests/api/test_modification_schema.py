@@ -133,6 +133,12 @@ def test_records_count_taxa_schema(client, services):
     assert response.json["count"] == 7
 
 
+def test_records_count_assembly_schema(client, services):
+    response = client.get(prefix_url("/records/count?taxaId=9606&assembly=GRCh38"))
+    validate(SCHEMA, response, 200)
+    assert response.json["count"] == 7
+
+
 def test_sites_schema(client, services):
     response = client.get(prefix_url(f"/sites?{SITE}"))
     assert response.json["records"]
@@ -146,6 +152,12 @@ def test_sites_count_schema(client, services):
 
 def test_sites_count_taxa_schema(client, services):
     response = client.get(prefix_url("/sites/count?taxaId=9606"))
+    validate(SCHEMA, response, 200)
+    assert response.json["count"] == 6
+
+
+def test_sites_count_assembly_schema(client, services):
+    response = client.get(prefix_url("/sites/count?taxaId=9606&assembly=GRCh38"))
     validate(SCHEMA, response, 200)
     assert response.json["count"] == 6
 

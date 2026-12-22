@@ -73,15 +73,21 @@ class DatasetService:
         return self._session.get_one(Dataset, dataset_id)
 
     def get_dataset_count(
-        self, user: User | None = None, taxa_id: int | None = None
+        self,
+        user: User | None = None,
+        taxa_id: int | None = None,
+        assembly_id: int | None = None,
     ) -> int:
         """Count datasets.
 
         :param user: Restricts the count to projects associated with user.
         :param taxa_id: Restricts the count to a taxon.
+        :param assembly_id: Restricts the count to an assembly.
         :return: Number of datasets
         """
         query = select(func.count(Dataset.id))
+        if assembly_id is not None:
+            query = query.where(Dataset.assembly_id == assembly_id)
         if taxa_id is not None:
             query = query.join(Organism, Organism.id == Dataset.organism_id).where(
                 Organism.taxa_id == taxa_id

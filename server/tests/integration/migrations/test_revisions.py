@@ -23,7 +23,8 @@ pytestmark = pytest.mark.mariadb
 
 SERVER_DIR = Path(__file__).parents[3]
 BASE = "7c1f2b9ad540"  # master, before #157
-HEAD = "c93dc0cd7eee"
+HEAD = "23ef3a8a8ad7"
+NO_CURRENT_ASSEMBLY = "c93dc0cd7eee"
 GENE_KEY = "d16c5eac3093"
 TAG = "EyRBnPeVwbzW"
 ASSEMBLY_TAG = "GcatSmFcytpU"
@@ -354,19 +355,19 @@ def test_downgrade_tags_assemblies(base):
 
 def test_downgrade_requires_assembly_tag(base):
     config, engine = base
-    command.upgrade(config, HEAD)
+    command.upgrade(config, NO_CURRENT_ASSEMBLY)
     with pytest.raises(RuntimeError, match="assembly version tag is required"):
         _downgrade(config, GENE_KEY, tag=None, assembly_tag=None)
-    assert _revision(engine) == HEAD
+    assert _revision(engine) == NO_CURRENT_ASSEMBLY
 
 
 def test_downgrade_refuses_two_assemblies_in_use(base):
     config, engine = base
-    command.upgrade(config, HEAD)
+    command.upgrade(config, NO_CURRENT_ASSEMBLY)
     _execute(engine, ["UPDATE dataset SET assembly_id = 3 WHERE id = 'dataset00001'"])
     with pytest.raises(RuntimeError, match=r"9606 \(GRCh37,GRCh38\)"):
         _downgrade(config, GENE_KEY, tag=None)
-    assert _revision(engine) == HEAD
+    assert _revision(engine) == NO_CURRENT_ASSEMBLY
 
 
 def test_upgrade_refuses_two_annotation_versions(base):
@@ -403,7 +404,7 @@ def test_upgrade_refuses_project_selection_without_current_assembly(base):
 def test_downgrade_refuses_project_selection_on_two_assemblies(base):
     # the old schema has one project selection per combination
     config, engine = base
-    command.upgrade(config, HEAD)
+    command.upgrade(config, NO_CURRENT_ASSEMBLY)
     _execute(
         engine,
         [
@@ -415,5 +416,33 @@ def test_downgrade_refuses_project_selection_on_two_assemblies(base):
     before = _schema(engine)
     with pytest.raises(RuntimeError, match=r"more than one assembly.*ABCDEFGH \(2\)"):
         _downgrade(config, GENE_KEY, tag=None)
-    assert _revision(engine) == HEAD
+    assert _revision(engine) == NO_CURRENT_ASSEMBLY
     assert _schema(engine) == before
+
+
+def test_data_dataset_coords_index(base):
+    config, engine = base
+
+    def data_indexes():
+        return sorted(
+            (i["name"], tuple(i["column_names"]))
+            for i in inspect(engine).get_indexes("data")
+            if "dataset_id" in i["column_names"]
+        )
+
+    command.upgrade(config, HEAD)
+    assert data_indexes() == [
+        ("ix_data_dataset_coords", ("dataset_id", "chrom", "start", "end")),
+        (
+            "uq_data_records",
+            ("dataset_id", "modification_id", "chrom", "start", "end", "strand"),
+        ),
+    ]
+    command.downgrade(config, NO_CURRENT_ASSEMBLY)
+    assert data_indexes() == [
+        ("ix_data_dataset_id", ("dataset_id",)),
+        (
+            "uq_data_records",
+            ("dataset_id", "modification_id", "chrom", "start", "end", "strand"),
+        ),
+    ]

@@ -182,6 +182,15 @@ def test_get_dataset_count_for_taxa(Session, dataset):
     assert service.get_dataset_count(taxa_id=10090) == 0
 
 
+def test_get_dataset_count_for_assembly(Session, dataset):
+    service = _get_dataset_service(Session())
+    assert service.get_dataset_count(assembly_id=1) == 4
+    assert service.get_dataset_count(assembly_id=3) == 0
+    assert service.get_dataset_count(taxa_id=9606, assembly_id=1) == 4
+    # an assembly of another taxon
+    assert service.get_dataset_count(taxa_id=10090, assembly_id=1) == 0
+
+
 def test_get_dataset_count_for_user(Session, project, dataset):
     with Session() as session:
         user = session.get_one(User, 1)

@@ -7,6 +7,7 @@ from sqlalchemy.exc import NoResultFound
 
 from scimodom.api.helpers import (
     ClientResponseException,
+    get_optional_valid_assembly,
     get_optional_valid_taxa_id,
     create_error_response,
     parse_valid_rna_type,
@@ -54,7 +55,8 @@ def get_datasets():
 def get_datasets_count():
     """Get count of datasets.
 
-    :param request: The request with (optional) taxaId.
+    :param request: The request with (optional) taxaId and assembly;
+    both restrict the count (an assembly of another taxon counts 0).
     :return: JSON object with number of datasets
     :statuscode 200: OK
     :statuscode 400: Bad request - invalid request, syntax
@@ -63,9 +65,14 @@ def get_datasets_count():
     """
     try:
         taxa_id = get_optional_valid_taxa_id()
+        assembly = get_optional_valid_assembly()
     except ClientResponseException as exc:
         return exc.response_tuple
-    return {"count": get_dataset_service().get_dataset_count(taxa_id=taxa_id)}
+    return {
+        "count": get_dataset_service().get_dataset_count(
+            taxa_id=taxa_id, assembly_id=None if assembly is None else assembly.id
+        )
+    }
 
 
 @dataset_api.post("/datasets")

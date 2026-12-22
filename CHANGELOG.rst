@@ -48,12 +48,15 @@ The format is based on `Keep a Changelog <http://keepachangelog.com>`_, and this
 - API: ``/catalogs/assemblies`` is removed: the available assemblies are those with a current annotation; ``/catalogs/annotations`` takes optional ``assembly``, ``rnaType`` (the source of its annotations, *i.e.* the assemblies available for it), and ``state`` (``live``: annotations of datasets, ``ready``: none yet), and each annotation carries its ``state`` :issue:`214`
 - API: selections, project selections, datasets, and records carry their assembly (records: ``assembly_name``, also in the CSV export) :issue:`214`
 - Client: organisms are selected with their assembly, *e.g.* "HeLa · H. sapiens (GRCh38)"; the upload form offers the project selections with their assembly; the project request form offers the assemblies available for the RNA type; Browse shows the assembly :issue:`214`
+- Site counts: a site is distinct per assembly (the same coordinates on two assemblies of a taxon are two sites); the aggregates are kept per taxon, assembly, and modification; API: ``/modifications/records/count``, ``/sites/count``, and ``/datasets/count`` take an optional ``assembly`` :issue:`214`
+- Index ``ix_data_dataset_coords`` (dataset_id, chrom, start, end) replaces ``ix_data_dataset_id``: search by gene or chromosome window reads only the window :issue:`214`
 
 **Added**
 
 - Validation of thick coordinates for import (not in DTOs or ORM models)
 - Tests on MariaDB (``-m mariadb``, deselected by default) :issue:`157`
 - Migration round trip tested on MariaDB; downgrades restore exactly or refuse :issue:`214`
+- Tests with two assemblies of one taxon through search, gene cache, and counts (SQLite and MariaDB) :issue:`214`
 
 **Removed**
 

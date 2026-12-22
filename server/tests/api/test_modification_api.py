@@ -362,12 +362,30 @@ class MockModificationService:
     ]
 
     @staticmethod
-    def get_modification_records_count(taxa_id: int | None = None) -> int:
-        return {None: 3, 9606: 2, 10090: 1}[taxa_id]
+    def get_modification_records_count(
+        taxa_id: int | None = None, assembly_id: int | None = None
+    ) -> int:
+        return {
+            (None, None): 3,
+            (9606, None): 2,
+            (10090, None): 1,
+            (None, 1): 2,
+            (9606, 1): 2,
+            (10090, 1): 0,
+        }[taxa_id, assembly_id]
 
     @staticmethod
-    def get_modification_sites_count(taxa_id: int | None = None) -> int:
-        return {None: 2, 9606: 1, 10090: 1}[taxa_id]
+    def get_modification_sites_count(
+        taxa_id: int | None = None, assembly_id: int | None = None
+    ) -> int:
+        return {
+            (None, None): 2,
+            (9606, None): 1,
+            (10090, None): 1,
+            (None, 1): 1,
+            (9606, 1): 1,
+            (10090, 1): 0,
+        }[taxa_id, assembly_id]
 
     @staticmethod
     def get_modification_records_by_selection(
@@ -419,6 +437,12 @@ class MockModificationService:
         ("sites", "", 2),
         ("sites", "?taxaId=9606", 1),
         ("sites", "?taxaId=10090", 1),
+        ("records", "?assembly=GRCh38", 2),
+        ("records", "?taxaId=9606&assembly=GRCh38", 2),
+        ("records", "?taxaId=10090&assembly=GRCh38", 0),
+        ("sites", "?assembly=GRCh38", 1),
+        ("sites", "?taxaId=9606&assembly=GRCh38", 1),
+        ("sites", "?taxaId=10090&assembly=GRCh38", 0),
     ],
 )
 def test_get_modification_count(test_client, mock_services, kind, query, count):
@@ -430,9 +454,14 @@ def test_get_modification_count(test_client, mock_services, kind, query, count):
 @pytest.mark.parametrize("kind", ["records", "sites"])
 @pytest.mark.parametrize(
     "query,http_status",
-    [("?taxaId=abc", 400), ("?taxaId=1", 404)],
+    [
+        ("?taxaId=abc", 400),
+        ("?taxaId=1", 404),
+        ("?assembly=hg38", 404),
+        ("?assembly=grch38", 404),
+    ],
 )
-def test_get_modification_count_invalid_taxa(
+def test_get_modification_count_invalid_filter(
     test_client, mock_services, kind, query, http_status
 ):
     result = test_client.get(f"/{kind}/count{query}")
